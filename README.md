@@ -24,10 +24,10 @@ Python (`discord.py`) で作成した、以下の機能を備えた Discord Bot 
    - `/welcome_set` / `/welcome_test`: 新メンバー参加時に `🌙{サーバー名}へようこそ！ 🌙` の案内メッセージ（メンション付き）を自動送信します。`/welcome_test` で表示確認も可能です。
    - `/leave_set` / `/notify_status` / `/notify_off`: 退出メッセージのチャンネルと文章を、入室通知とは別に設定・確認・オフ切り替えできます。
    - `/vc_log_set` / `/vc_log_off`: すべてのVC（作成した一時VCを含む）の参加・退出・移動と、VC内チャットのやり取りを、指定したテキストチャンネルへ送ります。本文を読むため、Developer Portal の **MESSAGE CONTENT INTENT** をオンにしてください。
-4. **ルール同意 & 仮メンバー登録パネル**
+4. **ルール同意 & 仮メンバー登録パネル（性別選択＋プロフィール記入）**
    - `/rule_panel`: **『✅ ルールに同意する』** ボタン付きパネルを設置し、同意ロールの付与と次の登録チャンネルへの案内を行います。
    - `/register_panel`: **「🌱 仮メンバー登録」** パネル（緑の「仮メンバーとして登録」ボタン）を設置します。
-   - ボタンを押すと指定したロールが付き、指定したテキストチャンネルへログが流れます。ログの **「ロールを付与」** ボタンを押すと、登録した人に別の指定ロールが付きます。ログのボタンを押せるのは、ロール管理の権限がある人です。
+   - ボタンを押すと **性別選択（男性 / 女性 / その他・非公開）** → **プロフィール入力モーダル** が開き、送信すると仮メンバーロール（および任意で性別ロール）の付与と自己紹介チャンネルへのプロフィール自動投稿を行います。
 5. **運営への相談（専用相談部屋 / チケット機能）**
    - `/ticket_panel`: **「📩 運営への相談」** パネル（青い「運営に相談する」ボタン）を設置します。
    - ボタンを押すと相談者と運営ロールだけが閲覧できるプライベートテキストチャンネルを作成し、相談完了後は確認付きで閉じられます。
@@ -156,7 +156,7 @@ python bot.py
 | `/notify_role_panel <role1> <role2> [title] [description]` | ロール管理 | 「えぶりわん」「えぶりわん(深夜）」ボタンで通知ロールを付け外しします |
 | `/chat_recruit_panel <day_role> <night_role>` | 管理者 | 「雑談募集」ボタンを設置します。押した人が募集内容を入力できます |
 | `/multi_role_panel <role1> [role2..10] [title] [description]` | ロール管理 | 「その他ロール」パネル（複数選択プルダウン付き）を設置します |
-| `/register_panel <temp_role> <log_channel> <approve_role> [title] [description]` | ロール管理 | 「🌱 仮メンバー登録」パネルを設置します。ボタンでロールを付け、ログのボタンで次のロールを付けます |
+| `/register_panel <temp_role> <profile_channel> [male_role] [female_role] [other_role] [title] [description]` | ロール管理 | 「🌱 仮メンバー登録」パネルを設置します |
 | `/rule_panel <agreed_role> [next_channel] [title] [description]` | ロール管理 | 『✅ ルールに同意する』ボタン付きパネルを設置します |
 | `/ticket_panel <staff_role> [category] [title] [description]` | チャンネル管理 | 「📩 運営への相談」パネル（専用相談部屋作成）を設置します |
 | `/welcome_set <channel> [message]` | サーバー管理 | 入室通知チャンネルとメッセージを設定します |

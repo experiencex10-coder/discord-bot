@@ -30,6 +30,15 @@ NOTE_LIMIT = 200
 BUMP_DELAY_SEC = 2.0
 
 
+def _recruit_panel_id(message: discord.Message) -> str | None:
+    for row in message.components:
+        for child in getattr(row, "children", []):
+            custom_id = getattr(child, "custom_id", "") or ""
+            if custom_id.startswith("chat_recruit:"):
+                return custom_id.split(":", 1)[1]
+    return None
+
+
 def is_daytime(now: datetime | None = None) -> bool:
     """日本時間の 7:00 以上 24:00 未満なら昼。0:00 以上 7:00 未満なら深夜。"""
     current = now.astimezone(JST) if now is not None else datetime.now(JST)
@@ -291,10 +300,11 @@ class ChatRecruitCog(commands.Cog):
         panel_ids = self._panel_ids_in_channel(message.guild.id, message.channel.id)
         if not panel_ids:
             return
-        if any(
-            int(list_chat_recruit_panels(message.guild.id)[panel_id].get("message_id") or 0)
-            == message.id
-            for panel_id in panel_ids
+        # ボタン自身の投稿では動かさない。保存前に届いても、追加が止まらなくなるのを防ぐ。
+        if (
+            self.bot.user is not None
+            and message.author.id == self.bot.user.id
+            and _recruit_panel_id(message) is not None
         ):
             return
         self._schedule_bump(message.channel)
@@ -371,6 +381,7 @@ class ChatRecruitCog(commands.Cog):
                 return
             message_id = int(panel.get("message_id") or 0)
             if message_id and channel.last_message_id == message_id:
+                await self._delete_extra_panels(channel, message_id)
                 return
 
             view = discord.ui.View(timeout=None)
@@ -386,18 +397,33 @@ class ChatRecruitCog(commands.Cog):
                 channel.id,
                 sent.id,
             )
-            if message_id:
+            await self._delete_extra_panels(channel, sent.id)
+
+    async def _delete_extra_panels(
+        self,
+        channel: discord.TextChannel | discord.Thread,
+        keep_id: int,
+    ) -> None:
+        if self.bot.user is None:
+            return
+        try:
+            async for msg in channel.history(limit=50):
+                if msg.id == keep_id:
+                    continue
+                if msg.author.id != self.bot.user.id or _recruit_panel_id(msg) is None:
+                    continue
                 try:
-                    old = channel.get_partial_message(message_id)
-                    await old.delete()
+                    await msg.delete()
                 except discord.NotFound:
                     pass
                 except discord.HTTPException:
                     logger.warning(
                         "古い雑談募集ボタンを消せませんでした: channel=%s message=%s",
                         channel.id,
-                        message_id,
+                        msg.id,
                     )
+        except discord.HTTPException:
+            logger.warning("雑談募集ボタンの重複を確認できませんでした: channel=%s", channel.id)
 
 
 async def setup(bot: commands.Bot) -> None:
