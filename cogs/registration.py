@@ -150,7 +150,9 @@ class ProfileModal(discord.ui.Modal, title="プロフィール記入"):
         embed.set_footer(text=f"ID: {member.id}")
 
         profile_msg_link = ""
-        profile_channel_id = panel_conf.get("profile_channel_id")
+        profile_channel_id = panel_conf.get("profile_channel_id") or panel_conf.get(
+            "log_channel_id"
+        )
         if profile_channel_id:
             ch = guild.get_channel(int(profile_channel_id))
             if isinstance(ch, (discord.TextChannel, discord.Thread)):
