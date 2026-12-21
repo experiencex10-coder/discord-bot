@@ -16,10 +16,11 @@ from discord.ext import commands
 from utils.config import (
     get_chat_recruit_panel,
     list_chat_recruit_panels,
+    remove_chat_recruit_panels,
     save_chat_recruit_panel,
     update_chat_recruit_panel_message,
 )
-from utils.interactions import defer_safely
+from utils.interactions import defer_safely, reply_ephemeral
 
 logger = logging.getLogger(__name__)
 
@@ -290,6 +291,65 @@ class ChatRecruitCog(commands.Cog):
                 ephemeral=True,
             )
 
+    @app_commands.command(
+        name="chat_recruit_off",
+        description="テキストチャンネルから雑談募集ボタンを消します",
+    )
+    @app_commands.describe(
+        channel="ボタンを消すテキストチャンネル。省略時は今のチャンネル",
+    )
+    @app_commands.default_permissions(administrator=True)
+    @app_commands.guild_only()
+    async def chat_recruit_off(
+        self,
+        interaction: discord.Interaction,
+        channel: discord.TextChannel | None = None,
+    ) -> None:
+        assert interaction.guild is not None
+        if not self._admin_only(interaction):
+            await interaction.response.send_message(
+                "このボタンを消せるのは、管理権限がある人だけです。",
+                ephemeral=True,
+            )
+            return
+
+        target = channel or interaction.channel
+        if not isinstance(target, (discord.TextChannel, discord.Thread)):
+            await interaction.response.send_message(
+                "テキストチャンネルで実行するか、チャンネルを指定してください。",
+                ephemeral=True,
+            )
+            return
+
+        acknowledged = await defer_safely(interaction, ephemeral=True)
+        if not acknowledged:
+            return
+
+        self._cancel_bump(target.id)
+        deleted, failed, panel_ids = await self._delete_recruit_buttons(target)
+        for panel_id, panel in list_chat_recruit_panels(interaction.guild.id).items():
+            if int(panel.get("channel_id") or 0) == target.id:
+                panel_ids.add(panel_id)
+        remove_chat_recruit_panels(interaction.guild.id, sorted(panel_ids))
+        self._scanned_channels.discard(target.id)
+
+        if failed:
+            await reply_ephemeral(
+                interaction,
+                f"雑談募集ボタンを {deleted} 件消しました。{failed} 件は消せませんでした。Botのメッセージ管理権限を確認してください。",
+            )
+            return
+        if deleted == 0:
+            await reply_ephemeral(
+                interaction,
+                f"{target.mention} に消す雑談募集ボタンはありませんでした。",
+            )
+            return
+        await reply_ephemeral(
+            interaction,
+            f"✅ {target.mention} から雑談募集ボタンを {deleted} 件消しました。",
+        )
+
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message) -> None:
         if message.guild is None or not isinstance(
@@ -354,11 +414,48 @@ class ChatRecruitCog(commands.Cog):
             self._scanned_channels.discard(channel.id)
             logger.warning("雑談募集ボタンの位置を確認できませんでした: channel=%s", channel.id)
 
-    def _schedule_bump(self, channel: discord.TextChannel | discord.Thread) -> None:
-        previous = self._bump_tasks.get(channel.id)
+    def _cancel_bump(self, channel_id: int) -> None:
+        previous = self._bump_tasks.pop(channel_id, None)
         if previous is not None and not previous.done():
             previous.cancel()
+
+    def _schedule_bump(self, channel: discord.TextChannel | discord.Thread) -> None:
+        self._cancel_bump(channel.id)
         self._bump_tasks[channel.id] = asyncio.create_task(self._bump_later(channel))
+
+    async def _delete_recruit_buttons(
+        self,
+        channel: discord.TextChannel | discord.Thread,
+    ) -> tuple[int, int, set[str]]:
+        deleted = 0
+        failed = 0
+        panel_ids: set[str] = set()
+        if self.bot.user is None:
+            return deleted, failed, panel_ids
+        try:
+            async for msg in channel.history(limit=300):
+                if msg.author.id != self.bot.user.id:
+                    continue
+                panel_id = _recruit_panel_id(msg)
+                if panel_id is None:
+                    continue
+                panel_ids.add(panel_id)
+                try:
+                    await msg.delete()
+                    deleted += 1
+                except discord.NotFound:
+                    deleted += 1
+                except discord.HTTPException:
+                    failed += 1
+                    logger.warning(
+                        "雑談募集ボタンを消せませんでした: channel=%s message=%s",
+                        channel.id,
+                        msg.id,
+                    )
+        except discord.HTTPException:
+            failed += 1
+            logger.warning("雑談募集ボタンを確認できませんでした: channel=%s", channel.id)
+        return deleted, failed, panel_ids
 
     async def _bump_later(self, channel: discord.TextChannel | discord.Thread) -> None:
         try:

@@ -247,6 +247,22 @@ def list_chat_recruit_panels(guild_id: int) -> dict[str, dict[str, Any]]:
     return panels if isinstance(panels, dict) else {}
 
 
+def remove_chat_recruit_panels(guild_id: int, panel_ids: list[str]) -> None:
+    if not panel_ids:
+        return
+    data = _load_all()
+    key = str(guild_id)
+    guild_conf = data.get(key, {})
+    panels = guild_conf.get("chat_recruit_panels", {})
+    if not isinstance(panels, dict):
+        return
+    for panel_id in panel_ids:
+        panels.pop(panel_id, None)
+    guild_conf["chat_recruit_panels"] = panels
+    data[key] = guild_conf
+    _save_all(data)
+
+
 def update_chat_recruit_panel_message(
     guild_id: int,
     panel_id: str,
