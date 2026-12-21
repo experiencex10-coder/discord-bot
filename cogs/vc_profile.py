@@ -29,6 +29,9 @@ from utils.profiles import (
 logger = logging.getLogger(__name__)
 
 HISTORY_LIMIT = 400
+PROFILE_LABEL = re.compile(
+    r"^\s*(?:【(?P<label1>[^】\n]{1,20})】|(?P<label2>[^\s:：\n]{1,20})\s*[:：])\s*(?P<value>.*)$"
+)
 
 
 def _is_voice(channel: object | None) -> bool:
@@ -192,32 +195,92 @@ class VcProfileCog(commands.Cog):
             self._source_cache[(guild.id, user_id)] = (newest.channel.id, newest.id)
         return newest
 
-    def _payload_from_message(
-        self,
-        message: discord.Message,
-    ) -> tuple[str | None, list[discord.Embed]]:
-        content = (message.content or "").strip() or None
-        embeds = list(message.embeds[:10])
-        image_url = None
+    def _copy_embed(self, embed: discord.Embed) -> discord.Embed:
+        return discord.Embed.from_dict(embed.to_dict())
+
+    def _image_url(self, message: discord.Message) -> str | None:
         for attachment in message.attachments:
             if attachment.content_type and attachment.content_type.startswith("image/"):
-                image_url = attachment.url
-                break
-            if attachment.url:
-                image_url = attachment.url
-                break
-        if image_url and embeds:
-            if embeds[0].image.url is None:
-                embeds[0].set_image(url=image_url)
-        elif image_url and not embeds:
-            image_embed = discord.Embed(color=discord.Color.green())
-            image_embed.set_image(url=image_url)
-            embeds = [image_embed]
-        elif not content and not embeds and message.attachments:
-            content = "\n".join(attachment.url for attachment in message.attachments)
-        if content and len(content) > 2000:
-            content = content[:1999] + "…"
-        return content, embeds
+                return attachment.url
+            if attachment.url.lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".webp")):
+                return attachment.url
+        return None
+
+    def _parse_profile_fields(self, text: str) -> tuple[list[tuple[str, str]], str]:
+        fields: list[tuple[str, str]] = []
+        leftover: list[str] = []
+        current_label: str | None = None
+        current_lines: list[str] = []
+
+        def flush() -> None:
+            nonlocal current_label, current_lines
+            if current_label is None:
+                return
+            value = "\n".join(current_lines).strip()
+            if value:
+                fields.append((current_label, value[:1024]))
+            current_label = None
+            current_lines = []
+
+        for raw_line in text.splitlines():
+            line = raw_line.rstrip()
+            match = PROFILE_LABEL.match(line)
+            if match:
+                flush()
+                current_label = (match.group("label1") or match.group("label2") or "").strip()
+                value = (match.group("value") or "").strip()
+                current_lines = [value] if value else []
+                continue
+            if current_label is not None:
+                current_lines.append(line)
+            elif line.strip():
+                leftover.append(line)
+        flush()
+        return fields[:25], "\n".join(leftover).strip()
+
+    def _layout_from_text(self, member: discord.Member, text: str) -> discord.Embed:
+        fields, leftover = self._parse_profile_fields(text)
+        embed = discord.Embed(
+            title=f"{member.display_name} さんのプロフィール",
+            color=discord.Color.green(),
+        )
+        embed.set_author(name=member.display_name, icon_url=member.display_avatar.url)
+        embed.set_thumbnail(url=member.display_avatar.url)
+        if leftover:
+            embed.description = leftover[:4096]
+        elif not fields and text:
+            embed.description = text[:4096]
+        for name, value in fields:
+            embed.add_field(name=name[:256], value=value, inline=len(value) <= 30)
+        if not embed.description and not embed.fields and text:
+            embed.description = text[:4096]
+        return embed
+
+    def _layout_from_message(
+        self,
+        member: discord.Member,
+        message: discord.Message,
+    ) -> list[discord.Embed]:
+        embeds = [self._copy_embed(embed) for embed in message.embeds[:10]]
+        image_url = self._image_url(message)
+        text = (message.content or "").strip()
+
+        if embeds:
+            first = embeds[0]
+            if text and not first.description and not first.fields:
+                first.description = text[:4096]
+            if first.thumbnail.url is None:
+                first.set_thumbnail(url=member.display_avatar.url)
+            if image_url and first.image.url is None:
+                first.set_image(url=image_url)
+            return embeds
+
+        embed = self._layout_from_text(member, text) if text else self.build_fallback_embed(member)
+        if image_url:
+            embed.set_image(url=image_url)
+        elif not text and message.attachments:
+            embed.description = "\n".join(attachment.url for attachment in message.attachments)[:4096]
+        return [embed]
 
     def _mark_embeds(self, embeds: list[discord.Embed], user_id: int) -> list[discord.Embed]:
         marked = list(embeds)
@@ -316,20 +379,18 @@ class VcProfileCog(commands.Cog):
         if existing is not None:
             await self._delete_post(member.guild, channel.id, member.id)
 
-        content: str | None = None
         embeds: list[discord.Embed] = []
         if self._source_channels(member.guild):
             source = await self.find_source_message(member.guild, member.id)
             if source is not None:
-                content, embeds = self._payload_from_message(source)
-        if not content and not embeds:
+                embeds = self._layout_from_message(member, source)
+        if not embeds:
             embeds = [self.build_fallback_embed(member)]
         embeds = self._mark_embeds(embeds, member.id)
 
         try:
             sent = await channel.send(
-                content=content,
-                embeds=embeds or None,
+                embeds=embeds,
                 allowed_mentions=discord.AllowedMentions.none(),
             )
         except discord.HTTPException:
