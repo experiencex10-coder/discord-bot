@@ -29,6 +29,7 @@ EXTENSIONS = (
     "cogs.dm_request",
     "cogs.vc_log",
     "cogs.messenger",
+    "cogs.vc_pull",
 )
 
 

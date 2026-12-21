@@ -487,8 +487,8 @@ class RolePanelCog(commands.Cog):
         description="「💬 雑談通知ロール」パネル（緑ボタン・グレーボタンのトグル式）を設置します",
     )
     @app_commands.describe(
-        role1="1つ目の通知ロール（緑ボタン・例: @えぶりわん）",
-        role2="2つ目の通知ロール（グレーボタン・任意・例: @えぶりわん［深夜］）",
+        role1="「えぶりわん」ボタンで付与するロール",
+        role2="「えぶりわん(深夜）」ボタンで付与するロール",
         title="見出し（省略時: 雑談通知ロール）",
         description="説明文（省略時: 下のボタンで通知ロールを付けられます。もう一度押すと外れます。）",
     )
@@ -498,7 +498,7 @@ class RolePanelCog(commands.Cog):
         self,
         interaction: discord.Interaction,
         role1: discord.Role,
-        role2: discord.Role | None = None,
+        role2: discord.Role,
         title: str = "雑談通知ロール",
         description: str = "下のボタンで通知ロールを付けられます。もう一度押すと外れます。",
     ) -> None:
@@ -509,15 +509,21 @@ class RolePanelCog(commands.Cog):
         if err:
             await interaction.response.send_message(err, ephemeral=True)
             return
+        if len(roles) != 2:
+            await interaction.response.send_message(
+                "⚠️ 2つのロールは別々にしてください。", ephemeral=True
+            )
+            return
 
         view = discord.ui.View(timeout=None)
+        labels = ("えぶりわん", "えぶりわん(深夜）")
         styles = (discord.ButtonStyle.success, discord.ButtonStyle.secondary)
-        for idx, role in enumerate(roles):
+        for role, label, style in zip(roles, labels, styles, strict=True):
             view.add_item(
                 RoleToggleButton(
                     role_id=role.id,
-                    label=role.name[:80],
-                    style=styles[idx % len(styles)],
+                    label=label,
+                    style=style,
                 )
             )
 

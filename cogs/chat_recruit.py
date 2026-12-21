@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import secrets
@@ -12,7 +13,12 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from utils.config import get_chat_recruit_panel, save_chat_recruit_panel
+from utils.config import (
+    get_chat_recruit_panel,
+    list_chat_recruit_panels,
+    save_chat_recruit_panel,
+    update_chat_recruit_panel_message,
+)
 from utils.interactions import defer_safely
 
 logger = logging.getLogger(__name__)
@@ -21,6 +27,7 @@ JST = timezone(timedelta(hours=9))
 COOLDOWN_SEC = 10 * 60
 DAY_START_HOUR = 7
 NOTE_LIMIT = 200
+BUMP_DELAY_SEC = 2.0
 
 
 def is_daytime(now: datetime | None = None) -> bool:
@@ -89,6 +96,9 @@ class ChatRecruitCog(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
         self._cooldowns: dict[tuple[int, int], float] = {}
+        self._bump_tasks: dict[int, asyncio.Task[None]] = {}
+        self._scanned_channels: set[int] = set()
+        self._bump_locks: dict[int, asyncio.Lock] = {}
 
     def _admin_only(self, interaction: discord.Interaction) -> bool:
         member = interaction.user
@@ -104,6 +114,13 @@ class ChatRecruitCog(commands.Cog):
                 ephemeral=True,
             )
             return
+        if interaction.channel is not None and interaction.message is not None:
+            update_chat_recruit_panel_message(
+                interaction.guild.id,
+                panel_id,
+                interaction.channel.id,
+                interaction.message.id,
+            )
         wait = self._cooldown_left(interaction.guild.id, interaction.user.id)
         if wait is not None:
             minutes, seconds = divmod(wait, 60)
@@ -247,7 +264,13 @@ class ChatRecruitCog(commands.Cog):
         view.add_item(ChatRecruitButton(panel_id))
 
         if isinstance(interaction.channel, (discord.TextChannel, discord.Thread)):
-            await interaction.channel.send("雑談募集", view=view)
+            sent = await interaction.channel.send("雑談募集", view=view)
+            update_chat_recruit_panel_message(
+                interaction.guild.id,
+                panel_id,
+                interaction.channel.id,
+                sent.id,
+            )
             await interaction.response.send_message(
                 "✅ 雑談募集ボタンを設置しました。",
                 ephemeral=True,
@@ -257,6 +280,124 @@ class ChatRecruitCog(commands.Cog):
                 "このチャンネルにはパネルを設置できません。",
                 ephemeral=True,
             )
+
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message) -> None:
+        if message.guild is None or not isinstance(
+            message.channel, (discord.TextChannel, discord.Thread)
+        ):
+            return
+        await self._discover_panels(message.channel)
+        panel_ids = self._panel_ids_in_channel(message.guild.id, message.channel.id)
+        if not panel_ids:
+            return
+        if any(
+            int(list_chat_recruit_panels(message.guild.id)[panel_id].get("message_id") or 0)
+            == message.id
+            for panel_id in panel_ids
+        ):
+            return
+        self._schedule_bump(message.channel)
+
+    def _panel_ids_in_channel(self, guild_id: int, channel_id: int) -> list[str]:
+        found: list[tuple[int, str]] = []
+        for panel_id, panel in list_chat_recruit_panels(guild_id).items():
+            if int(panel.get("channel_id") or 0) != channel_id:
+                continue
+            found.append((int(panel.get("message_id") or 0), panel_id))
+        if not found:
+            return []
+        found.sort()
+        return [found[-1][1]]
+
+    async def _discover_panels(self, channel: discord.TextChannel | discord.Thread) -> None:
+        if channel.guild is None or channel.id in self._scanned_channels:
+            return
+        panels = list_chat_recruit_panels(channel.guild.id)
+        missing = [
+            panel_id
+            for panel_id, panel in panels.items()
+            if not panel.get("channel_id") or not panel.get("message_id")
+        ]
+        if not missing:
+            self._scanned_channels.add(channel.id)
+            return
+        self._scanned_channels.add(channel.id)
+        try:
+            async for msg in channel.history(limit=100):
+                if self.bot.user is None or msg.author.id != self.bot.user.id:
+                    continue
+                for row in msg.components:
+                    for child in getattr(row, "children", []):
+                        custom_id = getattr(child, "custom_id", "") or ""
+                        if not custom_id.startswith("chat_recruit:"):
+                            continue
+                        panel_id = custom_id.split(":", 1)[1]
+                        if panel_id in missing:
+                            update_chat_recruit_panel_message(
+                                channel.guild.id,
+                                panel_id,
+                                channel.id,
+                                msg.id,
+                            )
+        except discord.HTTPException:
+            self._scanned_channels.discard(channel.id)
+            logger.warning("雑談募集ボタンの位置を確認できませんでした: channel=%s", channel.id)
+
+    def _schedule_bump(self, channel: discord.TextChannel | discord.Thread) -> None:
+        previous = self._bump_tasks.get(channel.id)
+        if previous is not None and not previous.done():
+            previous.cancel()
+        self._bump_tasks[channel.id] = asyncio.create_task(self._bump_later(channel))
+
+    async def _bump_later(self, channel: discord.TextChannel | discord.Thread) -> None:
+        try:
+            await asyncio.sleep(BUMP_DELAY_SEC)
+            await self._bump_channel(channel)
+        except asyncio.CancelledError:
+            return
+
+    async def _bump_channel(self, channel: discord.TextChannel | discord.Thread) -> None:
+        if channel.guild is None or self.bot.user is None:
+            return
+        lock = self._bump_locks.setdefault(channel.id, asyncio.Lock())
+        async with lock:
+            panel_ids = self._panel_ids_in_channel(channel.guild.id, channel.id)
+            if not panel_ids:
+                return
+            panel_id = panel_ids[0]
+            panel = get_chat_recruit_panel(channel.guild.id, panel_id)
+            if panel is None:
+                return
+            message_id = int(panel.get("message_id") or 0)
+            if message_id and channel.last_message_id == message_id:
+                return
+
+            view = discord.ui.View(timeout=None)
+            view.add_item(ChatRecruitButton(panel_id))
+            try:
+                sent = await channel.send("雑談募集", view=view)
+            except discord.HTTPException:
+                logger.warning("雑談募集ボタンを下へ移せませんでした: channel=%s", channel.id)
+                return
+            update_chat_recruit_panel_message(
+                channel.guild.id,
+                panel_id,
+                channel.id,
+                sent.id,
+            )
+            if message_id:
+                try:
+                    old = channel.get_partial_message(message_id)
+                    await old.delete()
+                except discord.NotFound:
+                    pass
+                except discord.HTTPException:
+                    logger.warning(
+                        "古い雑談募集ボタンを消せませんでした: channel=%s message=%s",
+                        channel.id,
+                        message_id,
+                    )
 
 
 async def setup(bot: commands.Bot) -> None:

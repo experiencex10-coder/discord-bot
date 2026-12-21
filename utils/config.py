@@ -116,8 +116,8 @@ def save_register_panel(
     guild_id: int,
     panel_id: str,
     temp_role_id: int,
-    profile_channel_id: int,
-    gender_role_ids: dict[str, int | None],
+    log_channel_id: int,
+    approve_role_id: int,
 ) -> None:
     data = _load_all()
     key = str(guild_id)
@@ -125,8 +125,8 @@ def save_register_panel(
     panels = guild_conf.get("register_panels", {})
     panels[panel_id] = {
         "temp_role_id": temp_role_id,
-        "profile_channel_id": profile_channel_id,
-        "gender_role_ids": gender_role_ids,
+        "log_channel_id": log_channel_id,
+        "approve_role_id": approve_role_id,
     }
     guild_conf["register_panels"] = panels
     data[key] = guild_conf
@@ -215,6 +215,8 @@ def save_chat_recruit_panel(
     panel_id: str,
     day_role_id: int,
     night_role_id: int,
+    channel_id: int | None = None,
+    message_id: int | None = None,
 ) -> None:
     data = _load_all()
     key = str(guild_id)
@@ -223,6 +225,8 @@ def save_chat_recruit_panel(
     panels[panel_id] = {
         "day_role_id": day_role_id,
         "night_role_id": night_role_id,
+        "channel_id": channel_id,
+        "message_id": message_id,
     }
     guild_conf["chat_recruit_panels"] = panels
     data[key] = guild_conf
@@ -233,6 +237,61 @@ def get_chat_recruit_panel(guild_id: int, panel_id: str) -> dict[str, Any] | Non
     guild_conf = get_guild_config(guild_id)
     panels = guild_conf.get("chat_recruit_panels", {})
     return panels.get(panel_id)
+
+
+def list_chat_recruit_panels(guild_id: int) -> dict[str, dict[str, Any]]:
+    guild_conf = get_guild_config(guild_id)
+    panels = guild_conf.get("chat_recruit_panels", {})
+    return panels if isinstance(panels, dict) else {}
+
+
+def update_chat_recruit_panel_message(
+    guild_id: int,
+    panel_id: str,
+    channel_id: int,
+    message_id: int,
+) -> None:
+    data = _load_all()
+    key = str(guild_id)
+    guild_conf = data.get(key, {})
+    panels = guild_conf.get("chat_recruit_panels", {})
+    panel = panels.get(panel_id)
+    if not isinstance(panel, dict):
+        return
+    panel["channel_id"] = channel_id
+    panel["message_id"] = message_id
+    panels[panel_id] = panel
+    guild_conf["chat_recruit_panels"] = panels
+    data[key] = guild_conf
+    _save_all(data)
+
+
+def save_vc_pull(guild_id: int, text_channel_id: int, voice_channel_id: int) -> None:
+    data = _load_all()
+    key = str(guild_id)
+    guild_conf = data.get(key, {})
+    guild_conf["vc_pull"] = {
+        "text_channel_id": text_channel_id,
+        "voice_channel_id": voice_channel_id,
+    }
+    data[key] = guild_conf
+    _save_all(data)
+
+
+def get_vc_pull(guild_id: int) -> dict[str, Any] | None:
+    guild_conf = get_guild_config(guild_id)
+    rule = guild_conf.get("vc_pull")
+    return rule if isinstance(rule, dict) else None
+
+
+def clear_vc_pull(guild_id: int) -> None:
+    data = _load_all()
+    key = str(guild_id)
+    guild_conf = data.get(key, {})
+    if "vc_pull" in guild_conf:
+        del guild_conf["vc_pull"]
+        data[key] = guild_conf
+        _save_all(data)
 
 
 def add_ticket(
