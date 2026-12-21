@@ -25,6 +25,8 @@ Python (`discord.py`) で作成した、以下の機能を備えた Discord Bot 
    - `/welcome_set` / `/welcome_test`: 新メンバー参加時に `🌙{サーバー名}へようこそ！ 🌙` の案内メッセージ（メンション付き）を自動送信します。`/welcome_test` で表示確認も可能です。
    - `/leave_set` / `/notify_status` / `/notify_off`: 退出メッセージのチャンネルと文章を、入室通知とは別に設定・確認・オフ切り替えできます。
    - `/vc_log_set` / `/vc_log_off`: すべてのVC（作成した一時VCを含む）の参加・退出・移動と、VC内チャットのやり取りを、指定したテキストチャンネルへ送ります。本文を読むため、Developer Portal の **MESSAGE CONTENT INTENT** をオンにしてください。
+   - VCに入ると、そのVCのインチャへ本人のプロフィールが自動で送られます。`/vc_profile_set` で指定したテキストチャンネル（最大4つ）から、その人の最新プロフィールを探します。Botの仮メンバー登録で出したプロフィールも、本人が書いたプロフィールも対象です。見つからないときは、登録済みの内容か名前とアイコンを出します。VCから退出するか別のVCへ移ると、元のインチャからそのプロフィールは消えます。本文を読むため、Developer Portal の **MESSAGE CONTENT INTENT** をオンにしてください。
+   - `/vc_profile_status` で参照チャンネルを確認し、`/vc_profile_off` で指定テキストからの参照をやめます。
 4. **ルール同意 & 仮メンバー登録パネル（性別選択＋プロフィール記入）**
    - `/rule_panel`: **『✅ ルールに同意する』** ボタン付きパネルを設置し、同意ロールの付与と次の登録チャンネルへの案内を行います。
    - `/register_panel`: **「🌱 仮メンバー登録」** パネル（緑の「仮メンバーとして登録」ボタン）を設置します。
@@ -83,7 +85,7 @@ Python (`discord.py`) で作成した、以下の機能を備えた Discord Bot 
    > **注意**: トークンはパスワードと同じなので、他人に公開しないでください。
 5. 同じ「Bot」ページを下へスクロールし、**「Privileged Gateway Intents」** の中にある以下を **ON** にして **「Save Changes」** を押します。
    - ✅ **SERVER MEMBERS INTENT**（入退室通知に必須）
-   - ✅ **MESSAGE CONTENT INTENT**（VC内チャットのログに必須）
+   - ✅ **MESSAGE CONTENT INTENT**（VC内チャットのログと、指定テキストからのプロフィール参照に必須）
 
 ### 3. Bot をサーバーに招待する
 
@@ -173,6 +175,9 @@ python bot.py
 | `/dm_log_off` | サーバー管理 | DM申請ログをオフにします |
 | `/vc_log_set <channel>` | サーバー管理 | すべてのVCの入退室とVC内チャットを送るチャンネルを設定します |
 | `/vc_log_off` | サーバー管理 | VCの入退室ログをオフにします |
+| `/vc_profile_set <channel1> [channel2] [channel3] [channel4]` | 管理者 | VC入室時にプロフィールを探すテキストチャンネルを最大4つ設定します |
+| `/vc_profile_status` | 管理者 | VCプロフィールの参照チャンネルを表示します |
+| `/vc_profile_off` | 管理者 | 指定テキストからのVCプロフィール参照をやめます |
 | `/send_channel <channel> <message>` | サーバー管理 | 指定チャンネルにBotからメッセージを送ります |
 | `/send_dm <user> <message>` | サーバー管理 | 指定メンバーにBotからDMを送ります |
 | `/vc_pull_set <text_channel> <voice_channel>` | 管理者 | 指定のテキストチャンネルでユーザーをメンションすると、その人を指定VCへ移動します |

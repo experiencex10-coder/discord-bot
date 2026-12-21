@@ -28,6 +28,7 @@ EXTENSIONS = (
     "cogs.pets",
     "cogs.dm_request",
     "cogs.vc_log",
+    "cogs.vc_profile",
     "cogs.messenger",
     "cogs.vc_pull",
 )
@@ -38,8 +39,8 @@ class ServerAdminBot(commands.Bot):
         intents = discord.Intents.default()
         # 入退室通知（on_member_join / on_member_remove）に必要
         intents.members = True
-        # VC内チャットの本文を読む。Developer Portal で MESSAGE CONTENT INTENT をオンにしてから有効にする。
-        # intents.message_content = True
+        # プロフィール本文とVC内チャットを読む。Developer Portal で MESSAGE CONTENT INTENT をオンにする。
+        intents.message_content = True
 
         super().__init__(
             command_prefix="!",

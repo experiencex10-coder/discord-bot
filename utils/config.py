@@ -312,6 +312,39 @@ def clear_vc_pull(guild_id: int) -> None:
         _save_all(data)
 
 
+def save_vc_profile_channels(guild_id: int, channel_ids: list[int]) -> None:
+    data = _load_all()
+    key = str(guild_id)
+    guild_conf = data.get(key, {})
+    guild_conf["vc_profile_channel_ids"] = channel_ids[:4]
+    data[key] = guild_conf
+    _save_all(data)
+
+
+def get_vc_profile_channels(guild_id: int) -> list[int]:
+    guild_conf = get_guild_config(guild_id)
+    raw = guild_conf.get("vc_profile_channel_ids", [])
+    if not isinstance(raw, list):
+        return []
+    channel_ids: list[int] = []
+    for item in raw:
+        try:
+            channel_ids.append(int(item))
+        except (TypeError, ValueError):
+            continue
+    return channel_ids[:4]
+
+
+def clear_vc_profile_channels(guild_id: int) -> None:
+    data = _load_all()
+    key = str(guild_id)
+    guild_conf = data.get(key, {})
+    if "vc_profile_channel_ids" in guild_conf:
+        del guild_conf["vc_profile_channel_ids"]
+        data[key] = guild_conf
+        _save_all(data)
+
+
 def add_ticket(
     guild_id: int,
     channel_id: int,
