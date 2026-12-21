@@ -126,6 +126,20 @@ class ProfileModal(discord.ui.Modal, title="プロフィール記入"):
                 except discord.Forbidden:
                     role_errors.append(f"`{g_role.name}`（権限不足）")
 
+        save_member_profile(
+            guild.id,
+            member.id,
+            nickname=self.nickname.value.strip(),
+            gender_key=self.gender_key,
+            age=self.age.value.strip(),
+            hobbies=self.hobbies.value.strip(),
+            active_time=self.active_time.value.strip(),
+            bio=self.bio.value.strip(),
+        )
+        profile_cog = interaction.client.get_cog("VcProfileCog")
+        if profile_cog is not None and hasattr(profile_cog, "refresh_member"):
+            await profile_cog.refresh_member(member)
+
         # プロフィールチャンネルに投稿（性別ごとの専用チャンネルを優先し、未指定時は共通チャンネルへ）
         gender_label = GENDER_LABELS.get(self.gender_key, "未設定")
         gender_colors = {
@@ -156,7 +170,6 @@ class ProfileModal(discord.ui.Modal, title="プロフィール記入"):
         embed.set_footer(text=f"ID: {member.id}")
 
         profile_msg_link = ""
-        profile_jump_url = ""
         gender_channel_ids: dict[str, int | None] = panel_conf.get("gender_channel_ids", {})
         profile_channel_id = (
             gender_channel_ids.get(self.gender_key)
@@ -168,25 +181,9 @@ class ProfileModal(discord.ui.Modal, title="プロフィール記入"):
             if isinstance(ch, (discord.TextChannel, discord.Thread)):
                 try:
                     sent = await ch.send(embed=embed)
-                    profile_jump_url = sent.jump_url
                     profile_msg_link = f"\n📝 プロフィールを {sent.jump_url} に投稿しました。"
                 except discord.Forbidden:
                     role_errors.append("プロフィールチャンネルへの送信権限がありません")
-
-        save_member_profile(
-            guild.id,
-            member.id,
-            nickname=self.nickname.value.strip(),
-            gender_key=self.gender_key,
-            age=self.age.value.strip(),
-            hobbies=self.hobbies.value.strip(),
-            active_time=self.active_time.value.strip(),
-            bio=self.bio.value.strip(),
-            jump_url=profile_jump_url,
-        )
-        profile_cog = interaction.client.get_cog("VcProfileCog")
-        if profile_cog is not None and hasattr(profile_cog, "refresh_member"):
-            await profile_cog.refresh_member(member)
 
         role_text = (
             "付与ロール: " + " ".join(r.mention for r in assigned_roles)
