@@ -116,8 +116,9 @@ def save_register_panel(
     guild_id: int,
     panel_id: str,
     temp_role_id: int,
-    profile_channel_id: int,
+    profile_channel_id: int | None,
     gender_role_ids: dict[str, int | None],
+    gender_channel_ids: dict[str, int | None] | None = None,
 ) -> None:
     data = _load_all()
     key = str(guild_id)
@@ -127,6 +128,7 @@ def save_register_panel(
         "temp_role_id": temp_role_id,
         "profile_channel_id": profile_channel_id,
         "gender_role_ids": gender_role_ids,
+        "gender_channel_ids": gender_channel_ids or {},
     }
     guild_conf["register_panels"] = panels
     data[key] = guild_conf

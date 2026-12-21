@@ -125,11 +125,16 @@ class ProfileModal(discord.ui.Modal, title="プロフィール記入"):
                 except discord.Forbidden:
                     role_errors.append(f"`{g_role.name}`（権限不足）")
 
-        # プロフィールチャンネルに投稿
+        # プロフィールチャンネルに投稿（性別ごとの専用チャンネルを優先し、未指定時は共通チャンネルへ）
         gender_label = GENDER_LABELS.get(self.gender_key, "未設定")
+        gender_colors = {
+            "male": discord.Color.blue(),
+            "female": discord.Color.from_rgb(235, 69, 158),
+            "other": discord.Color.green(),
+        }
         embed = discord.Embed(
             title=f"🌱 {self.nickname.value} さんのプロフィール",
-            color=discord.Color.green(),
+            color=gender_colors.get(self.gender_key, discord.Color.green()),
         )
         embed.set_thumbnail(url=member.display_avatar.url)
         embed.add_field(name="ユーザー", value=member.mention, inline=True)
@@ -150,8 +155,11 @@ class ProfileModal(discord.ui.Modal, title="プロフィール記入"):
         embed.set_footer(text=f"ID: {member.id}")
 
         profile_msg_link = ""
-        profile_channel_id = panel_conf.get("profile_channel_id") or panel_conf.get(
-            "log_channel_id"
+        gender_channel_ids: dict[str, int | None] = panel_conf.get("gender_channel_ids", {})
+        profile_channel_id = (
+            gender_channel_ids.get(self.gender_key)
+            or panel_conf.get("profile_channel_id")
+            or panel_conf.get("log_channel_id")
         )
         if profile_channel_id:
             ch = guild.get_channel(int(profile_channel_id))
@@ -345,11 +353,14 @@ class RegistrationCog(commands.Cog):
 
     @app_commands.command(
         name="register_panel",
-        description="「🌱 仮メンバー登録」パネルを設置します",
+        description="「🌱 仮メンバー登録」パネルを設置します（性別ごとのプロフィール送信先指定に対応）",
     )
     @app_commands.describe(
         temp_role="登録完了時に付与するロール（例: @仮メンバー）",
-        profile_channel="記入されたプロフィールを自動投稿するチャンネル",
+        male_profile_channel="「男性」選択時のプロフィール投稿先（例: #男性プロフィール）",
+        female_profile_channel="「女性」選択時のプロフィール投稿先（例: #女性プロフィール）",
+        other_profile_channel="「その他・非公開」選択時のプロフィール投稿先（省略時は共通チャンネルへ）",
+        profile_channel="共通のプロフィール投稿先（性別別チャンネル未指定の選択肢に使われます）",
         male_role="性別「男性」を選んだときに付与するロール（任意）",
         female_role="性別「女性」を選んだときに付与するロール（任意）",
         other_role="性別「その他・非公開」を選んだときに付与するロール（任意）",
@@ -362,7 +373,10 @@ class RegistrationCog(commands.Cog):
         self,
         interaction: discord.Interaction,
         temp_role: discord.Role,
-        profile_channel: discord.TextChannel,
+        male_profile_channel: discord.TextChannel | None = None,
+        female_profile_channel: discord.TextChannel | None = None,
+        other_profile_channel: discord.TextChannel | None = None,
+        profile_channel: discord.TextChannel | None = None,
         male_role: discord.Role | None = None,
         female_role: discord.Role | None = None,
         other_role: discord.Role | None = None,
@@ -371,6 +385,16 @@ class RegistrationCog(commands.Cog):
     ) -> None:
         assert interaction.guild is not None
         assert interaction.channel is not None
+
+        if not any(
+            (male_profile_channel, female_profile_channel, other_profile_channel, profile_channel)
+        ):
+            await interaction.response.send_message(
+                "⚠️ プロフィールの投稿先チャンネルを1つ以上指定してください"
+                "（`male_profile_channel` / `female_profile_channel` / `profile_channel` など）。",
+                ephemeral=True,
+            )
+            return
 
         roles_to_check = [
             r for r in (temp_role, male_role, female_role, other_role) if r is not None
@@ -392,11 +416,16 @@ class RegistrationCog(commands.Cog):
             guild_id=interaction.guild.id,
             panel_id=panel_id,
             temp_role_id=temp_role.id,
-            profile_channel_id=profile_channel.id,
+            profile_channel_id=profile_channel.id if profile_channel else None,
             gender_role_ids={
                 "male": male_role.id if male_role else None,
                 "female": female_role.id if female_role else None,
                 "other": other_role.id if other_role else None,
+            },
+            gender_channel_ids={
+                "male": male_profile_channel.id if male_profile_channel else None,
+                "female": female_profile_channel.id if female_profile_channel else None,
+                "other": other_profile_channel.id if other_profile_channel else None,
             },
         )
 
@@ -407,8 +436,16 @@ class RegistrationCog(commands.Cog):
 
         if isinstance(interaction.channel, (discord.TextChannel, discord.Thread)):
             await interaction.channel.send(content=content, view=view)
+            dest_lines = [
+                f"• 男性: {male_profile_channel.mention}" if male_profile_channel else None,
+                f"• 女性: {female_profile_channel.mention}" if female_profile_channel else None,
+                f"• その他・非公開: {other_profile_channel.mention}" if other_profile_channel else None,
+                f"• 共通（未指定時）: {profile_channel.mention}" if profile_channel else None,
+            ]
+            dest_text = "\n".join(line for line in dest_lines if line)
             await interaction.response.send_message(
-                "✅ 仮メンバー登録パネルを設置しました。", ephemeral=True
+                f"✅ 仮メンバー登録パネルを設置しました。\n**プロフィール送信先:**\n{dest_text}",
+                ephemeral=True,
             )
         else:
             await interaction.response.send_message(
