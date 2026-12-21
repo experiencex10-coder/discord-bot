@@ -373,8 +373,8 @@ class RegistrationCog(commands.Cog):
         self,
         interaction: discord.Interaction,
         temp_role: discord.Role,
-        male_profile_channel: discord.TextChannel | None = None,
-        female_profile_channel: discord.TextChannel | None = None,
+        male_profile_channel: discord.TextChannel,
+        female_profile_channel: discord.TextChannel,
         other_profile_channel: discord.TextChannel | None = None,
         profile_channel: discord.TextChannel | None = None,
         male_role: discord.Role | None = None,
@@ -385,16 +385,6 @@ class RegistrationCog(commands.Cog):
     ) -> None:
         assert interaction.guild is not None
         assert interaction.channel is not None
-
-        if not any(
-            (male_profile_channel, female_profile_channel, other_profile_channel, profile_channel)
-        ):
-            await interaction.response.send_message(
-                "⚠️ プロフィールの投稿先チャンネルを1つ以上指定してください"
-                "（`male_profile_channel` / `female_profile_channel` / `profile_channel` など）。",
-                ephemeral=True,
-            )
-            return
 
         roles_to_check = [
             r for r in (temp_role, male_role, female_role, other_role) if r is not None
