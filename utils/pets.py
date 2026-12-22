@@ -15,7 +15,11 @@ from pathlib import Path
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 PETS_DB = DATA_DIR / "pets.db"
 
-MAX_LEVEL = 50
+MAX_LEVEL = 100
+EVOLVE_LEVELS = {
+    2: 20,
+    3: 50,
+}
 NAME_MAX = 16
 STAT_MAX = 100.0
 
@@ -24,6 +28,19 @@ SPECIES: dict[str, dict[str, str]] = {
     "cat": {"name": "猫", "emoji": "🐱", "flavor": "気ままについてくる相棒"},
     "fox": {"name": "キツネ", "emoji": "🦊", "flavor": "森の匂いを知っている賢い相棒"},
     "owl": {"name": "フクロウ", "emoji": "🦉", "flavor": "夜道を静かに見守る知恵者"},
+}
+
+FORM_NAMES: dict[str, tuple[str, str, str]] = {
+    "dog": ("こいぬ", "わんこ", "聖護の犬"),
+    "cat": ("こねこ", "ねこ", "月影の猫"),
+    "owl": ("ひなふくろう", "ふくろう", "賢者のフクロウ"),
+    "fox": ("こぎつね", "きつね", "九尾のキツネ"),
+}
+
+# 旧・3段階レベルの必要成長量。移行用。
+OLD_STAGE_FOOD = {
+    1: 5,
+    2: 12,
 }
 
 LEGACY_SPECIES: dict[str, dict[str, str]] = {
@@ -79,6 +96,18 @@ CREATE TABLE IF NOT EXISTS pets (
     vc_seconds REAL NOT NULL DEFAULT 0,
     PRIMARY KEY (guild_id, user_id)
 );
+CREATE TABLE IF NOT EXISTS pet_select_panels (
+    guild_id INTEGER PRIMARY KEY,
+    channel_id INTEGER NOT NULL,
+    message_id INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pet_owner_panels (
+    guild_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    channel_id INTEGER NOT NULL,
+    message_id INTEGER NOT NULL,
+    PRIMARY KEY (guild_id, user_id)
+);
 """
 
 
@@ -87,14 +116,23 @@ def clamp(value: float) -> float:
 
 
 def xp_to_next(level: int) -> int:
-    """次のレベルまでに必要な餌の数。レベルが上がるほど増える。"""
+    """次のレベルまでに必要な成長用の餌。所持エサとは別。"""
     if level >= MAX_LEVEL:
         return 0
-    return max(1, level) + 1
+    return 2 + max(1, int(level)) // 4
+
+
+def evolution_stage(level: int) -> int:
+    level = max(1, min(MAX_LEVEL, int(level)))
+    if level >= EVOLVE_LEVELS[3]:
+        return 3
+    if level >= EVOLVE_LEVELS[2]:
+        return 2
+    return 1
 
 
 def _legacy_xp_to_next(level: int) -> int:
-    if level >= MAX_LEVEL:
+    if level >= 50:
         return 0
     return 30 + max(1, level) * 12
 
@@ -102,13 +140,63 @@ def _legacy_xp_to_next(level: int) -> int:
 def _legacy_level(xp: int) -> int:
     remaining = max(0, int(xp))
     level = 1
-    while level < MAX_LEVEL:
+    while level < 50:
         need = _legacy_xp_to_next(level)
         if remaining < need:
             return level
         remaining -= need
         level += 1
-    return MAX_LEVEL
+    return 50
+
+
+def _food_curve_level(xp: int) -> int:
+    remaining = max(0, int(xp))
+    level = 1
+    while level < 50:
+        need = max(1, level) + 1
+        if remaining < need:
+            return level
+        remaining -= need
+        level += 1
+    return 50
+
+
+def _map_old_level(old_level: int) -> int:
+    if old_level >= 30:
+        return 3
+    if old_level >= 10:
+        return 2
+    return 1
+
+
+def _food_curve_total(level: int) -> int:
+    level = max(1, min(int(level), 50))
+    return sum(max(1, current) + 1 for current in range(1, level))
+
+
+def _three_stage_level(xp: int) -> int:
+    remaining = max(0, int(xp))
+    if remaining >= OLD_STAGE_FOOD[1] + OLD_STAGE_FOOD[2]:
+        return 3
+    if remaining >= OLD_STAGE_FOOD[1]:
+        return 2
+    return 1
+
+
+def _three_stage_total(level: int) -> int:
+    if level >= 3:
+        return OLD_STAGE_FOOD[1] + OLD_STAGE_FOOD[2]
+    if level >= 2:
+        return OLD_STAGE_FOOD[1]
+    return 0
+
+
+def _map_stage_to_level(stage: int) -> int:
+    if stage >= 3:
+        return EVOLVE_LEVELS[3]
+    if stage >= 2:
+        return EVOLVE_LEVELS[2]
+    return 1
 
 
 def total_food_for_level(level: int) -> int:
@@ -130,18 +218,9 @@ def level_progress(xp: int) -> tuple[int, int, int]:
     return MAX_LEVEL, 0, 0
 
 
-def growth_stage(level: int) -> str:
-    if level >= 50:
-        return "でんせつ"
-    if level >= 30:
-        return "ベテラン"
-    if level >= 15:
-        return "おとな"
-    if level >= 8:
-        return "わかもの"
-    if level >= 4:
-        return "こども"
-    return "あかちゃん"
+def growth_stage(level: int, species: str = "dog") -> str:
+    forms = FORM_NAMES.get(species) or FORM_NAMES["dog"]
+    return forms[evolution_stage(level) - 1]
 
 
 def mood_text(pet: Pet) -> str:
@@ -306,12 +385,15 @@ def apply_care(pet: Pet, action: str, now: float | None = None) -> CareResult:
     new_level = pet.level
     if new_level > old_level:
         flavor += f"\n✨ {pet.name} は **Lv.{new_level}** になりました！"
+        if evolution_stage(new_level) > evolution_stage(old_level):
+            form = growth_stage(new_level, pet.species)
+            flavor += f"\n🌟 {pet.name} は **{form}** に進化しました！"
         next_need = xp_to_next(new_level)
         if next_need:
-            flavor += f"\n次のレベルまで、餌があと **{next_need}** 個必要です。"
+            flavor += f"\n次のレベルまで、成長用の餌があと **{next_need}** 個必要です。"
     elif action == "feed" and new_level < MAX_LEVEL:
         _level, into, need = level_progress(pet.xp)
-        flavor += f"\n次のレベルまで、餌は **{into}/{need}** 個です。"
+        flavor += f"\n次のレベルまで、成長は **{into}/{need}** です。"
     return CareResult(True, flavor, pet, old_level, new_level)
 
 
@@ -344,7 +426,27 @@ class PetStore:
                 kept_level = _legacy_level(int(xp))
                 self._conn.execute(
                     "UPDATE pets SET xp = ?, food_curve = 1 WHERE guild_id = ? AND user_id = ?",
-                    (total_food_for_level(kept_level), guild_id, user_id),
+                    (_food_curve_total(kept_level), guild_id, user_id),
+                )
+            self._conn.commit()
+        if "growth_chart" not in columns:
+            self._conn.execute("ALTER TABLE pets ADD COLUMN growth_chart INTEGER NOT NULL DEFAULT 0")
+            rows = self._conn.execute("SELECT guild_id, user_id, xp FROM pets").fetchall()
+            for guild_id, user_id, xp in rows:
+                new_level = _map_old_level(_food_curve_level(int(xp)))
+                self._conn.execute(
+                    "UPDATE pets SET xp = ?, growth_chart = 1 WHERE guild_id = ? AND user_id = ?",
+                    (_three_stage_total(new_level), guild_id, user_id),
+                )
+            self._conn.commit()
+        if "max100" not in columns:
+            self._conn.execute("ALTER TABLE pets ADD COLUMN max100 INTEGER NOT NULL DEFAULT 0")
+            rows = self._conn.execute("SELECT guild_id, user_id, xp FROM pets").fetchall()
+            for guild_id, user_id, xp in rows:
+                new_level = _map_stage_to_level(_three_stage_level(int(xp)))
+                self._conn.execute(
+                    "UPDATE pets SET xp = ?, max100 = 1 WHERE guild_id = ? AND user_id = ?",
+                    (total_food_for_level(new_level), guild_id, user_id),
                 )
             self._conn.commit()
 
@@ -529,3 +631,82 @@ class PetStore:
             pet = replace(pet, food=food, vc_seconds=leftover)
             self._write(pet)
             return pet
+
+    def save_select_panel(self, guild_id: int, channel_id: int, message_id: int) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO pet_select_panels (guild_id, channel_id, message_id)
+                VALUES (?, ?, ?)
+                ON CONFLICT(guild_id) DO UPDATE SET
+                    channel_id = excluded.channel_id,
+                    message_id = excluded.message_id
+                """,
+                (guild_id, channel_id, message_id),
+            )
+            self._conn.commit()
+
+    def get_select_panel(self, guild_id: int) -> tuple[int, int] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT channel_id, message_id FROM pet_select_panels WHERE guild_id = ?",
+                (guild_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return int(row[0]), int(row[1])
+
+    def list_select_panels(self) -> list[tuple[int, int, int]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT guild_id, channel_id, message_id FROM pet_select_panels"
+            ).fetchall()
+        return [(int(row[0]), int(row[1]), int(row[2])) for row in rows]
+
+    def save_owner_panel(
+        self, guild_id: int, user_id: int, channel_id: int, message_id: int
+    ) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO pet_owner_panels (guild_id, user_id, channel_id, message_id)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(guild_id, user_id) DO UPDATE SET
+                    channel_id = excluded.channel_id,
+                    message_id = excluded.message_id
+                """,
+                (guild_id, user_id, channel_id, message_id),
+            )
+            self._conn.commit()
+
+    def get_owner_panel(self, guild_id: int, user_id: int) -> tuple[int, int] | None:
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT channel_id, message_id FROM pet_owner_panels
+                WHERE guild_id = ? AND user_id = ?
+                """,
+                (guild_id, user_id),
+            ).fetchone()
+        if row is None:
+            return None
+        return int(row[0]), int(row[1])
+
+    def list_owner_panels(self) -> list[tuple[int, int, int, int]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT guild_id, user_id, channel_id, message_id FROM pet_owner_panels"
+            ).fetchall()
+        return [(int(row[0]), int(row[1]), int(row[2]), int(row[3])) for row in rows]
+
+    def list_pets(self) -> list[Pet]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT guild_id, user_id, name, species, hunger, happiness, energy, cleanliness,
+                       xp, created_at, updated_at, last_feed, last_play, last_rest, last_clean,
+                       food, vc_seconds
+                FROM pets
+                """
+            ).fetchall()
+        return [self._row_to_pet(row) for row in rows]
