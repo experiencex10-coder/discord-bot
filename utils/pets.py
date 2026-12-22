@@ -20,13 +20,21 @@ NAME_MAX = 16
 STAT_MAX = 100.0
 
 SPECIES: dict[str, dict[str, str]] = {
-    "slime": {"name": "スライム", "emoji": "🟢", "flavor": "ぷにぷにと寄り添う旅の相棒"},
+    "dog": {"name": "犬", "emoji": "🐶", "flavor": "しっぽを振って待っている相棒"},
+    "cat": {"name": "猫", "emoji": "🐱", "flavor": "気ままについてくる相棒"},
     "fox": {"name": "キツネ", "emoji": "🦊", "flavor": "森の匂いを知っている賢い相棒"},
     "owl": {"name": "フクロウ", "emoji": "🦉", "flavor": "夜道を静かに見守る知恵者"},
+}
+
+LEGACY_SPECIES: dict[str, dict[str, str]] = {
+    "slime": {"name": "スライム", "emoji": "🟢", "flavor": "ぷにぷにと寄り添う旅の相棒"},
     "dragon": {"name": "子ドラゴン", "emoji": "🐉", "flavor": "まだ小さな炎の守り手"},
     "rabbit": {"name": "ウサギ", "emoji": "🐰", "flavor": "草原を跳ねるやさしい相棒"},
-    "cat": {"name": "ネコ", "emoji": "🐱", "flavor": "気ままについてくる冒険の連れ"},
 }
+
+FOOD_START = 5
+FOOD_MAX = 20
+VC_SECONDS_PER_FOOD = 30 * 60
 
 # 1時間あたりの減少量
 DECAY_PER_HOUR = {
@@ -44,8 +52,8 @@ COOLDOWNS = {
 }
 
 ACTION_LABELS = {
-    "feed": "ごはん",
-    "play": "あそぶ",
+    "feed": "餌をあげる",
+    "play": "愛でる",
     "rest": "やすむ",
     "clean": "お手入れ",
 }
@@ -67,6 +75,8 @@ CREATE TABLE IF NOT EXISTS pets (
     last_play REAL NOT NULL DEFAULT 0,
     last_rest REAL NOT NULL DEFAULT 0,
     last_clean REAL NOT NULL DEFAULT 0,
+    food INTEGER NOT NULL DEFAULT 5,
+    vc_seconds REAL NOT NULL DEFAULT 0,
     PRIMARY KEY (guild_id, user_id)
 );
 """
@@ -77,13 +87,38 @@ def clamp(value: float) -> float:
 
 
 def xp_to_next(level: int) -> int:
+    """次のレベルまでに必要な餌の数。レベルが上がるほど増える。"""
+    if level >= MAX_LEVEL:
+        return 0
+    return max(1, level) + 1
+
+
+def _legacy_xp_to_next(level: int) -> int:
     if level >= MAX_LEVEL:
         return 0
     return 30 + max(1, level) * 12
 
 
+def _legacy_level(xp: int) -> int:
+    remaining = max(0, int(xp))
+    level = 1
+    while level < MAX_LEVEL:
+        need = _legacy_xp_to_next(level)
+        if remaining < need:
+            return level
+        remaining -= need
+        level += 1
+    return MAX_LEVEL
+
+
+def total_food_for_level(level: int) -> int:
+    """そのレベルに到達するまでに必要な累計の餌。Lv.1 は 0。"""
+    level = max(1, min(int(level), MAX_LEVEL))
+    return sum(xp_to_next(current) for current in range(1, level))
+
+
 def level_progress(xp: int) -> tuple[int, int, int]:
-    """(レベル, このレベル内のXP, 次までの必要XP)。開始は Lv.1。"""
+    """(レベル, このレベルで上げた餌の数, 次までの必要数)。開始は Lv.1。"""
     remaining = max(0, int(xp))
     level = 1
     while level < MAX_LEVEL:
@@ -102,9 +137,11 @@ def growth_stage(level: int) -> str:
         return "ベテラン"
     if level >= 15:
         return "おとな"
-    if level >= 5:
+    if level >= 8:
         return "わかもの"
-    return "こども"
+    if level >= 4:
+        return "こども"
+    return "あかちゃん"
 
 
 def mood_text(pet: Pet) -> str:
@@ -156,6 +193,8 @@ class Pet:
     last_play: float
     last_rest: float
     last_clean: float
+    food: int = FOOD_START
+    vc_seconds: float = 0.0
 
     @property
     def level(self) -> int:
@@ -163,7 +202,7 @@ class Pet:
 
     @property
     def species_info(self) -> dict[str, str]:
-        return SPECIES.get(self.species, SPECIES["slime"])
+        return SPECIES.get(self.species) or LEGACY_SPECIES.get(self.species) or SPECIES["dog"]
 
 
 @dataclass(frozen=True)
@@ -213,14 +252,12 @@ def apply_care(pet: Pet, action: str, now: float | None = None) -> CareResult:
         wait = f"{minutes}分{seconds}秒" if minutes else f"{seconds}秒"
         return CareResult(
             False,
-            f"{ACTION_LABELS[action]}は、あと {wait} 待つ必要があります。",
+            f"{ACTION_LABELS[action]}のは、あと {wait} 待つ必要があります。",
             pet,
         )
 
-    if action == "play" and pet.energy < 20:
-        return CareResult(False, f"{pet.name} はつかれていて、いまは遊べません。先に休ませてあげてください。", pet)
     if action == "play" and pet.hunger < 10:
-        return CareResult(False, f"{pet.name} はおなかがすいていて、いまは遊べません。先にごはんをあげてください。", pet)
+        return CareResult(False, f"{pet.name} はおなかがすいていて、いまは甘えられません。先に餌をあげてください。", pet)
 
     old_level = pet.level
     hunger, happiness, energy, cleanliness = pet.hunger, pet.happiness, pet.energy, pet.cleanliness
@@ -228,30 +265,31 @@ def apply_care(pet: Pet, action: str, now: float | None = None) -> CareResult:
     flavor = ""
 
     if action == "feed":
+        if pet.food <= 0:
+            return CareResult(False, "エサがありません。VCに入っているとエサが増えます。", pet)
         hunger = clamp(hunger + 40)
         happiness = clamp(happiness + 4)
         cleanliness = clamp(cleanliness - 3)
-        gained = 10
-        flavor = f"{pet.name} はごはんをぺろりと平らげました。"
-        pet = replace(pet, last_feed=now)
+        gained = 1 if pet.level < MAX_LEVEL else 0
+        flavor = f"{pet.name} に餌をあげました。エサは残り {pet.food - 1} 個です。"
+        pet = replace(pet, last_feed=now, food=pet.food - 1)
     elif action == "play":
         happiness = clamp(happiness + 35)
-        energy = clamp(energy - 20)
-        hunger = clamp(hunger - 10)
-        cleanliness = clamp(cleanliness - 8)
-        gained = 14
-        flavor = f"{pet.name} は楽しそうに遊びました。"
+        energy = clamp(energy - 8)
+        hunger = clamp(hunger - 4)
+        gained = 0
+        flavor = f"{pet.name} を愛でました。うれしそうです。"
         pet = replace(pet, last_play=now)
     elif action == "rest":
         energy = clamp(energy + 45)
         hunger = clamp(hunger - 5)
-        gained = 8
+        gained = 0
         flavor = f"{pet.name} はゆっくり休みました。"
         pet = replace(pet, last_rest=now)
     else:
         cleanliness = clamp(cleanliness + 45)
         happiness = clamp(happiness + 6)
-        gained = 10
+        gained = 0
         flavor = f"{pet.name} はきれいになりました。"
         pet = replace(pet, last_clean=now)
 
@@ -268,6 +306,12 @@ def apply_care(pet: Pet, action: str, now: float | None = None) -> CareResult:
     new_level = pet.level
     if new_level > old_level:
         flavor += f"\n✨ {pet.name} は **Lv.{new_level}** になりました！"
+        next_need = xp_to_next(new_level)
+        if next_need:
+            flavor += f"\n次のレベルまで、餌があと **{next_need}** 個必要です。"
+    elif action == "feed" and new_level < MAX_LEVEL:
+        _level, into, need = level_progress(pet.xp)
+        flavor += f"\n次のレベルまで、餌は **{into}/{need}** 個です。"
     return CareResult(True, flavor, pet, old_level, new_level)
 
 
@@ -281,7 +325,28 @@ class PetStore:
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA synchronous=FULL")
         self._conn.executescript(_SCHEMA)
+        self._ensure_columns()
         self._conn.commit()
+
+    def _ensure_columns(self) -> None:
+        columns = {
+            str(row[1])
+            for row in self._conn.execute("PRAGMA table_info(pets)").fetchall()
+        }
+        if "food" not in columns:
+            self._conn.execute("ALTER TABLE pets ADD COLUMN food INTEGER NOT NULL DEFAULT 5")
+        if "vc_seconds" not in columns:
+            self._conn.execute("ALTER TABLE pets ADD COLUMN vc_seconds REAL NOT NULL DEFAULT 0")
+        if "food_curve" not in columns:
+            self._conn.execute("ALTER TABLE pets ADD COLUMN food_curve INTEGER NOT NULL DEFAULT 0")
+            rows = self._conn.execute("SELECT guild_id, user_id, xp FROM pets").fetchall()
+            for guild_id, user_id, xp in rows:
+                kept_level = _legacy_level(int(xp))
+                self._conn.execute(
+                    "UPDATE pets SET xp = ?, food_curve = 1 WHERE guild_id = ? AND user_id = ?",
+                    (total_food_for_level(kept_level), guild_id, user_id),
+                )
+            self._conn.commit()
 
     def close(self) -> None:
         with self._lock:
@@ -304,13 +369,16 @@ class PetStore:
             last_play=float(row[12]),
             last_rest=float(row[13]),
             last_clean=float(row[14]),
+            food=int(row[15]) if len(row) > 15 else FOOD_START,
+            vc_seconds=float(row[16]) if len(row) > 16 else 0.0,
         )
 
     def _fetch(self, guild_id: int, user_id: int) -> Pet | None:
         row = self._conn.execute(
             """
             SELECT guild_id, user_id, name, species, hunger, happiness, energy, cleanliness,
-                   xp, created_at, updated_at, last_feed, last_play, last_rest, last_clean
+                   xp, created_at, updated_at, last_feed, last_play, last_rest, last_clean,
+                   food, vc_seconds
             FROM pets
             WHERE guild_id = ? AND user_id = ?
             """,
@@ -325,8 +393,9 @@ class PetStore:
             """
             INSERT INTO pets (
                 guild_id, user_id, name, species, hunger, happiness, energy, cleanliness,
-                xp, created_at, updated_at, last_feed, last_play, last_rest, last_clean
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                xp, created_at, updated_at, last_feed, last_play, last_rest, last_clean,
+                food, vc_seconds
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(guild_id, user_id) DO UPDATE SET
                 name = excluded.name,
                 species = excluded.species,
@@ -340,7 +409,9 @@ class PetStore:
                 last_feed = excluded.last_feed,
                 last_play = excluded.last_play,
                 last_rest = excluded.last_rest,
-                last_clean = excluded.last_clean
+                last_clean = excluded.last_clean,
+                food = excluded.food,
+                vc_seconds = excluded.vc_seconds
             """,
             (
                 pet.guild_id,
@@ -358,6 +429,8 @@ class PetStore:
                 pet.last_play,
                 pet.last_rest,
                 pet.last_clean,
+                pet.food,
+                pet.vc_seconds,
             ),
         )
         self._conn.commit()
@@ -395,6 +468,8 @@ class PetStore:
             last_play=0.0,
             last_rest=0.0,
             last_clean=0.0,
+            food=FOOD_START,
+            vc_seconds=0.0,
         )
         with self._lock:
             if self._fetch(guild_id, user_id) is not None:
@@ -436,3 +511,21 @@ class PetStore:
             if result.pet is not None:
                 self._write(result.pet)
             return result
+
+    def add_vc_seconds(self, guild_id: int, user_id: int, seconds: float) -> Pet | None:
+        if seconds <= 0:
+            return self.get(guild_id, user_id)
+        with self._lock:
+            pet = self._fetch(guild_id, user_id)
+            if pet is None:
+                return None
+            pet = apply_decay(pet)
+            total = pet.vc_seconds + seconds
+            gained = int(total // VC_SECONDS_PER_FOOD)
+            leftover = total - gained * VC_SECONDS_PER_FOOD
+            food = min(FOOD_MAX, pet.food + gained)
+            if food >= FOOD_MAX:
+                leftover = 0.0
+            pet = replace(pet, food=food, vc_seconds=leftover)
+            self._write(pet)
+            return pet

@@ -30,7 +30,9 @@ EXTENSIONS = (
     "cogs.vc_log",
     "cogs.vc_profile",
     "cogs.messenger",
+    "cogs.christmas_card",
     "cogs.vc_pull",
+    "cogs.pairs",
 )
 
 
