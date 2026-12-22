@@ -262,10 +262,16 @@ def pet_species_view(owner_id: int) -> discord.ui.View:
 
 
 class PetReleaseView(discord.ui.View):
-    def __init__(self, cog: PetCog, owner_id: int) -> None:
+    def __init__(
+        self,
+        cog: PetCog,
+        owner_id: int,
+        panel_message: discord.Message | None = None,
+    ) -> None:
         super().__init__(timeout=60)
         self.cog = cog
         self.owner_id = owner_id
+        self.panel_message = panel_message
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.owner_id:
@@ -275,12 +281,12 @@ class PetReleaseView(discord.ui.View):
 
     @discord.ui.button(label="お別れする", style=discord.ButtonStyle.danger)
     async def confirm(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await self.cog.finish_release(interaction, confirmed=True)
+        await self.cog.finish_release(interaction, confirmed=True, panel_message=self.panel_message)
         self.stop()
 
     @discord.ui.button(label="やめる", style=discord.ButtonStyle.secondary)
     async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await self.cog.finish_release(interaction, confirmed=False)
+        await self.cog.finish_release(interaction, confirmed=False, panel_message=self.panel_message)
         self.stop()
 
 
@@ -304,6 +310,12 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             return None
         return interaction.guild, interaction.user
 
+    async def _send_private_log(self, interaction: discord.Interaction, log: str) -> None:
+        if interaction.response.is_done():
+            await interaction.followup.send(log, ephemeral=True)
+            return
+        await interaction.response.send_message(log, ephemeral=True)
+
     async def _send_pet(
         self,
         interaction: discord.Interaction,
@@ -313,7 +325,7 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         *,
         edit: bool = False,
         status: bool = False,
-        ephemeral: bool = False,
+        log: str | None = None,
     ) -> None:
         embed = pet_status_embed(member, pet) if status else pet_embed(member, pet)
         view = pet_action_view(member.id) if member.id == interaction.user.id else None
@@ -325,14 +337,15 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
                 view=view,
                 attachments=[file],
             )
-            return
-        await interaction.response.send_message(
-            content=content,
-            embed=embed,
-            view=view,
-            file=file,
-            ephemeral=ephemeral,
-        )
+        else:
+            await interaction.response.send_message(
+                content=content,
+                embed=embed,
+                view=view,
+                file=file,
+            )
+        if log:
+            await self._send_private_log(interaction, log)
 
     async def handle_button(self, interaction: discord.Interaction, owner_id: int, action: str) -> None:
         if action in ACTION_LABELS:
@@ -366,7 +379,7 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
                 return
             await interaction.response.send_message(
                 f"**{pet.name}** と本当にお別れしますか？ お別れすると、いまの成長はなくなります。",
-                view=PetReleaseView(self, member.id),
+                view=PetReleaseView(self, member.id, interaction.message),
                 ephemeral=True,
             )
 
@@ -398,9 +411,9 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             interaction,
             member,
             result.pet,
-            result.message,
+            "ボタンでお世話できます。",
             edit=from_button,
-            ephemeral=True,
+            log=result.message,
         )
 
     async def show_species_buttons(self, interaction: discord.Interaction, owner_id: int) -> None:
@@ -416,7 +429,6 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         await interaction.response.send_message(
             "迎えるペットを選んでください。最初は赤ちゃんです。",
             view=pet_species_view(owner_id),
-            ephemeral=True,
         )
 
     async def open_adopt_modal(self, interaction: discord.Interaction, owner_id: int, species: str) -> None:
@@ -446,8 +458,9 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             interaction,
             member,
             pet,
-            f"{info['emoji']} **{pet.name}**（{info['name']}の赤ちゃん）を迎えました。エサは5個あります。",
-            ephemeral=True,
+            "ボタンでお世話できます。",
+            edit=interaction.message is not None,
+            log=f"{info['emoji']} **{pet.name}**（{info['name']}の赤ちゃん）を迎えました。エサは5個あります。",
         )
 
     async def finish_rename(self, interaction: discord.Interaction, name: str) -> None:
@@ -467,11 +480,18 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             interaction,
             member,
             pet,
-            f"名前を **{pet.name}** に決めました。",
-            ephemeral=True,
+            "ボタンでお世話できます。",
+            edit=interaction.message is not None,
+            log=f"名前を **{pet.name}** に決めました。",
         )
 
-    async def finish_release(self, interaction: discord.Interaction, *, confirmed: bool) -> None:
+    async def finish_release(
+        self,
+        interaction: discord.Interaction,
+        *,
+        confirmed: bool,
+        panel_message: discord.Message | None = None,
+    ) -> None:
         ctx = self._require_guild_member(interaction)
         if ctx is None:
             await interaction.response.send_message("サーバー内でのみ使えます。", ephemeral=True)
@@ -489,6 +509,16 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             content=f"{info['emoji']} **{pet.name}** とお別れしました。また会いたくなったら、迎え直せます。",
             view=None,
         )
+        if panel_message is not None:
+            try:
+                await panel_message.edit(
+                    content="ペットを迎えるか、種類のボタンから選んでください。",
+                    embed=None,
+                    view=pet_species_view(member.id),
+                    attachments=[],
+                )
+            except discord.HTTPException:
+                pass
 
     @app_commands.command(name="menu", description="ペットのボタンメニューを開きます")
     @app_commands.guild_only()
@@ -503,10 +533,9 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             await interaction.response.send_message(
                 "ペットを迎えるか、種類のボタンから選んでください。",
                 view=pet_species_view(member.id),
-                ephemeral=True,
             )
             return
-        await self._send_pet(interaction, member, pet, "ボタンでお世話できます。", ephemeral=True)
+        await self._send_pet(interaction, member, pet, "ボタンでお世話できます。")
 
     @app_commands.command(name="status", description="ペットの様子を見ます")
     @app_commands.describe(member="表示するメンバー（省略時は自分）")
@@ -527,7 +556,6 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
                 await interaction.response.send_message(
                     "まだペットがいません。ボタンから迎えてください。",
                     view=pet_species_view(interaction.user.id),
-                    ephemeral=True,
                 )
             else:
                 await interaction.response.send_message(
@@ -540,7 +568,6 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             target,
             pet,
             status=True,
-            ephemeral=target.id == interaction.user.id,
         )
 
     @app_commands.command(name="adopt", description="ペットを迎えます")
