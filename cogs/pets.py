@@ -38,6 +38,7 @@ from utils.pets import (
     NAME_MAX,
     SPECIAL_SPECIES,
     SPECIES,
+    VC_SECONDS_PER_FOOD,
     Pet,
     PetStore,
     evolution_stage,
@@ -87,6 +88,14 @@ def _fmt_stat(label: str, value: float) -> str:
     return f"{label} `{stat_bar(value)}` **{shown}**"
 
 
+def _food_line(pet: Pet) -> str:
+    if pet.food >= FOOD_MAX:
+        return f"エサ: **{pet.food}** / {FOOD_MAX}　いっぱいです"
+    minutes = int(pet.vc_seconds // 60)
+    need = VC_SECONDS_PER_FOOD // 60
+    return f"エサ: **{pet.food}** / {FOOD_MAX}　VC **{minutes}/{need}分** で次のエサ"
+
+
 def pet_embed(owner: discord.abc.User, pet: Pet) -> discord.Embed:
     info = pet.species_info
     level, into, need = level_progress(pet.xp)
@@ -97,7 +106,7 @@ def pet_embed(owner: discord.abc.User, pet: Pet) -> discord.Embed:
             f"{owner.mention} の{info['name']}　／　**{stage}**\n"
             f"*{info['flavor']}*\n"
             f"ようす: **{mood_text(pet)}**\n"
-            f"エサ: **{pet.food}** / {FOOD_MAX}　VCにいると増えます"
+            f"{_food_line(pet)}"
         ),
         color=0xD4AF37,
     )
@@ -385,7 +394,7 @@ class PetNameModal(discord.ui.Modal):
 
 def pet_action_view(owner_id: int) -> discord.ui.View:
     view = discord.ui.View(timeout=None)
-    for action in ("feed", "play", "rename", "release", "status"):
+    for action in ("feed", "play", "clean", "rename", "release", "status"):
         view.add_item(PetActionButton(action, owner_id))
     return view
 
@@ -1165,7 +1174,7 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
     async def rest(self, interaction: discord.Interaction) -> None:
         await self.handle_action(interaction, interaction.user.id, "rest", from_button=False)
 
-    @app_commands.command(name="clean", description="ペットのお手入れをします")
+    @app_commands.command(name="clean", description="ペットをブラッシングします")
     @app_commands.guild_only()
     async def clean(self, interaction: discord.Interaction) -> None:
         await self.handle_action(interaction, interaction.user.id, "clean", from_button=False)
@@ -2023,22 +2032,42 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
     async def before_event_schedule_loop(self) -> None:
         await self.bot.wait_until_ready()
 
+    def _voice_user_ids(self, guild: discord.Guild) -> set[int]:
+        user_ids: set[int] = set()
+        channels = [*guild.voice_channels, *guild.stage_channels]
+        for channel in channels:
+            for user_id, state in channel.voice_states.items():
+                member = guild.get_member(user_id)
+                if member is not None and member.bot:
+                    continue
+                if state.channel is None:
+                    continue
+                user_ids.add(user_id)
+        return user_ids
+
     @tasks.loop(seconds=60)
     async def vc_food_loop(self) -> None:
-        now = time.time()
-        elapsed = max(0.0, now - self._vc_tick)
-        self._vc_tick = now
-        if elapsed <= 0:
-            return
-        for guild in self.bot.guilds:
-            seen: set[int] = set()
-            channels = list(guild.voice_channels) + list(guild.stage_channels)
-            for channel in channels:
-                for member in channel.members:
-                    if member.bot or member.id in seen:
+        try:
+            now = time.time()
+            elapsed = max(0.0, now - self._vc_tick)
+            self._vc_tick = now
+            if elapsed <= 0:
+                return
+            for guild in self.bot.guilds:
+                for user_id in self._voice_user_ids(guild):
+                    before = self.store.get(guild.id, user_id)
+                    pet = self.store.add_vc_seconds(guild.id, user_id, elapsed)
+                    if pet is None or before is None or pet.food <= before.food:
                         continue
-                    seen.add(member.id)
-                    self.store.add_vc_seconds(guild.id, member.id, elapsed)
+                    member = guild.get_member(user_id)
+                    if member is None:
+                        try:
+                            member = await guild.fetch_member(user_id)
+                        except discord.HTTPException:
+                            continue
+                    await self.refresh_owner_panel(guild, member, pet)
+        except Exception:
+            logger.exception("VCのエサ加算に失敗しました")
 
     @vc_food_loop.before_loop
     async def before_vc_food_loop(self) -> None:

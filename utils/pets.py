@@ -61,7 +61,7 @@ LEGACY_SPECIES: dict[str, dict[str, str]] = {
 
 FOOD_START = 5
 FOOD_MAX = 20
-VC_SECONDS_PER_FOOD = 30 * 60
+VC_SECONDS_PER_FOOD = 10 * 60
 
 # 1時間あたりの減少量
 DECAY_PER_HOUR = {
@@ -82,7 +82,7 @@ ACTION_LABELS = {
     "feed": "餌をあげる",
     "play": "愛でる",
     "rest": "やすむ",
-    "clean": "お手入れ",
+    "clean": "ブラッシング",
 }
 
 _SCHEMA = """
@@ -424,10 +424,10 @@ def apply_care(pet: Pet, action: str, now: float | None = None) -> CareResult:
         pet = replace(pet, last_feed=now, food=pet.food - 1)
     elif action == "play":
         happiness = clamp(happiness + 35)
-        energy = clamp(energy - 8)
+        energy = clamp(energy + 8)
         hunger = clamp(hunger - 4)
         gained = 0
-        flavor = f"{pet.name} を愛でました。うれしそうです。"
+        flavor = f"{pet.name} を愛でました。うれしそうで、元気が少し戻りました。"
         pet = replace(pet, last_play=now)
     elif action == "rest":
         energy = clamp(energy + 45)
@@ -439,7 +439,7 @@ def apply_care(pet: Pet, action: str, now: float | None = None) -> CareResult:
         cleanliness = clamp(cleanliness + 45)
         happiness = clamp(happiness + 6)
         gained = 0
-        flavor = f"{pet.name} はきれいになりました。"
+        flavor = f"{pet.name} をブラッシングしました。きれいになりました。"
         pet = replace(pet, last_clean=now)
 
     new_xp = pet.xp + gained
