@@ -32,6 +32,17 @@ from utils.pet_image import (
     render_pet_image,
     render_species_board,
 )
+from utils.pet_rpg_battle import (
+    RPG_BOSSES,
+    RPG_JOBS,
+    RPG_SUPPLIES,
+    RPG_TACTICS,
+    RpgBattleSession,
+    TurnOutcome,
+    build_party_member,
+    render_rpg_battle_png,
+    render_rpg_turn_gif,
+)
 from utils.pets import (
     ACTION_LABELS,
     FOOD_MAX,
@@ -63,6 +74,23 @@ DUNGEON_CHOICES = [
 RAID_CHOICES = [
     app_commands.Choice(name=f"{info['name']}（HP {info['max_hp']:,}）", value=key)
     for key, info in RAID_TIERS.items()
+]
+
+RPG_SOLO_BOSS_CHOICES = [
+    app_commands.Choice(name=f"{info['name']}（{info['level_text']} / HP {info['max_hp']:,}）", value=key)
+    for key, info in RPG_BOSSES.items()
+    if info["mode"] == "solo"
+]
+
+RPG_COOP_BOSS_CHOICES = [
+    app_commands.Choice(name=f"{info['name']}（{info['level_text']} / HP {info['max_hp']:,}）", value=key)
+    for key, info in RPG_BOSSES.items()
+    if info["mode"] == "coop"
+]
+
+RPG_JOB_CHOICES = [
+    app_commands.Choice(name=f"{info['emoji']} {info['name']}", value=key)
+    for key, info in RPG_JOBS.items()
 ]
 
 WEEKDAY_CHOICES = [
@@ -661,6 +689,253 @@ class BagItemSelect(discord.ui.Select):
         await self.cog.handle_bag_select(interaction, self.values[0])
 
 
+def _rpg_battle_embed(session: RpgBattleSession, *, filename: str, footer_note: str | None = None) -> discord.Embed:
+    boss = session.boss_info
+    mode_label = "⚔️ ソロ専用RPGバトル" if session.mode == "solo" else f"👥 協力マルチRPGバトル（{len(session.party)}/4人）"
+    color = 0x57F287 if session.phase == "victory" else (0xED4245 if session.phase == "defeat" else 0xD4AF37)
+    embed = discord.Embed(
+        title=f"{mode_label} — {boss['name']}",
+        color=color,
+    )
+    if session.phase == "lobby":
+        lines = [
+            f"• {m.owner_name}：**{m.pet_name}**（{m.job_name} / Lv.{m.level}）"
+            for m in session.party
+        ]
+        embed.description = (
+            f"参加メンバー（{len(session.party)}/4人）:\n"
+            + "\n".join(lines)
+            + "\n\n「参加する」でパーティに加わり、リーダーが「バトル開始！」を押してください。"
+        )
+    else:
+        status_parts = []
+        for m in session.party:
+            mark = "✅" if m.pending_action else ("💀" if not m.alive else "⏳")
+            status_parts.append(f"{mark} **{m.pet_name}**({m.job_name}) HP {m.hp}/{m.max_hp} MP {m.mp}/{m.max_mp}")
+        embed.description = "\n".join(status_parts)
+    embed.set_image(url=f"attachment://{filename}")
+    if footer_note:
+        embed.set_footer(text=footer_note)
+    elif session.phase == "active":
+        embed.set_footer(text=f"ターン {max(1, session.turn)} ｜ 下のボタンでコマンドを選択してください")
+    return embed
+
+
+class RpgSpellSelectView(discord.ui.View):
+    def __init__(self, cog: PetCog, session: RpgBattleSession, user_id: int) -> None:
+        super().__init__(timeout=60)
+        self.cog = cog
+        self.session = session
+        self.user_id = user_id
+        member = session.get_member(user_id)
+        spells = list(RPG_JOBS[member.job_key]["spells"]) if member else []  # type: ignore[arg-type]
+        options = [
+            discord.SelectOption(
+                label=f"{sp['name']}（消費MP {sp['mp']}）",
+                value=str(sp["key"]),
+                description=str(sp["desc"])[:100],
+            )
+            for sp in spells
+        ]
+        select = discord.ui.Select(placeholder="使うまほうを選択してください", options=options)
+        select.callback = self._on_select  # type: ignore[method-assign]
+        self.add_item(select)
+
+    async def _on_select(self, interaction: discord.Interaction) -> None:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("本人のみ選択できます。", ephemeral=True)
+            return
+        spell_key = str(interaction.data["values"][0])  # type: ignore[index]
+        self.stop()
+        await self.cog.submit_rpg_action(interaction, self.session, self.user_id, "magic", spell_key, selected_cmd=1)
+
+
+class RpgItemSelectView(discord.ui.View):
+    def __init__(self, cog: PetCog, session: RpgBattleSession, user_id: int) -> None:
+        super().__init__(timeout=60)
+        self.cog = cog
+        self.session = session
+        self.user_id = user_id
+        member = session.get_member(user_id)
+        options: list[discord.SelectOption] = []
+        if member:
+            for key, info in RPG_SUPPLIES.items():
+                qty = member.supplies.get(key, 0)
+                if qty > 0:
+                    options.append(
+                        discord.SelectOption(
+                            label=f"{info['name']}（残り {qty}個）",
+                            value=key,
+                            description=str(info["desc"])[:100],
+                        )
+                    )
+        if not options:
+            options.append(discord.SelectOption(label="使えるどうぐがありません", value="none"))
+        select = discord.ui.Select(placeholder="使うどうぐを選択してください", options=options)
+        select.callback = self._on_select  # type: ignore[method-assign]
+        self.add_item(select)
+
+    async def _on_select(self, interaction: discord.Interaction) -> None:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("本人のみ選択できます。", ephemeral=True)
+            return
+        item_key = str(interaction.data["values"][0])  # type: ignore[index]
+        self.stop()
+        if item_key == "none":
+            await interaction.response.edit_message(content="使えるどうぐが残っていません。", view=None)
+            return
+        await self.cog.submit_rpg_action(interaction, self.session, self.user_id, "item", item_key, selected_cmd=2)
+
+
+class RpgTacticSelectView(discord.ui.View):
+    def __init__(self, cog: PetCog, session: RpgBattleSession, user_id: int) -> None:
+        super().__init__(timeout=60)
+        self.cog = cog
+        self.session = session
+        self.user_id = user_id
+        options = [
+            discord.SelectOption(label=info["name"], value=key, description=info["desc"])
+            for key, info in RPG_TACTICS.items()
+        ]
+        select = discord.ui.Select(placeholder="さくせんを選択してください", options=options)
+        select.callback = self._on_select  # type: ignore[method-assign]
+        self.add_item(select)
+
+    async def _on_select(self, interaction: discord.Interaction) -> None:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("本人のみ選択できます。", ephemeral=True)
+            return
+        tactic_key = str(interaction.data["values"][0])  # type: ignore[index]
+        self.stop()
+        member = self.session.get_member(self.user_id)
+        if member is None:
+            await interaction.response.edit_message(content="バトルに参加していません。", view=None)
+            return
+        member.tactic = tactic_key
+        tname = RPG_TACTICS[tactic_key]["name"]
+        if tactic_key == "guard":
+            await self.cog.submit_rpg_action(interaction, self.session, self.user_id, "guard", "", selected_cmd=3)
+        else:
+            await interaction.response.edit_message(
+                content=f"📋 さくせんを **{tname}** に変更しました！（未選択時のオート行動に反映されます）",
+                view=None,
+            )
+
+
+class RpgCoopLobbyView(discord.ui.View):
+    def __init__(self, cog: PetCog, session: RpgBattleSession) -> None:
+        super().__init__(timeout=600)
+        self.cog = cog
+        self.session = session
+        job_select = discord.ui.Select(
+            placeholder="職業を変更する（参加メンバー用）",
+            options=[
+                discord.SelectOption(label=f"{info['name']}", value=key, emoji=str(info["emoji"]))
+                for key, info in RPG_JOBS.items()
+            ],
+            row=1,
+        )
+        job_select.callback = self._on_job_change  # type: ignore[method-assign]
+        self.add_item(job_select)
+
+    @discord.ui.button(label="参加する（最大4人）", emoji="🤝", style=discord.ButtonStyle.success, row=0)
+    async def join_party(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await self.cog.handle_rpg_coop_join(interaction, self.session)
+
+    @discord.ui.button(label="バトル開始！", emoji="⚔️", style=discord.ButtonStyle.primary, row=0)
+    async def start_battle(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await self.cog.handle_rpg_coop_start(interaction, self.session)
+
+    @discord.ui.button(label="解散", style=discord.ButtonStyle.secondary, row=0)
+    async def cancel_lobby(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if interaction.user.id != self.session.leader_id:
+            await interaction.response.send_message("解散できるのは募集したリーダーだけです。", ephemeral=True)
+            return
+        self.session.phase = "fled"
+        self.cog._active_rpg_battles.pop(self.session.channel_id, None)
+        self.stop()
+        await interaction.response.edit_message(content="協力マルチRPGバトルの募集を解散しました。", embed=None, attachments=[], view=None)
+
+    async def _on_job_change(self, interaction: discord.Interaction) -> None:
+        await self.cog.handle_rpg_job_change(interaction, self.session, str(interaction.data["values"][0]))  # type: ignore[index]
+
+
+class RpgBattleView(discord.ui.View):
+    def __init__(self, cog: PetCog, session: RpgBattleSession) -> None:
+        super().__init__(timeout=900)
+        self.cog = cog
+        self.session = session
+        if session.mode == "coop":
+            btn = discord.ui.Button(
+                label="ターン進行（未入力は自動行動）",
+                emoji="▶",
+                style=discord.ButtonStyle.success,
+                row=1,
+            )
+            btn.callback = self._on_force_turn  # type: ignore[method-assign]
+            self.add_item(btn)
+
+    def _check_member(self, interaction: discord.Interaction) -> bool:
+        m = self.session.get_member(interaction.user.id)
+        return m is not None and m.alive and self.session.phase == "active"
+
+    @discord.ui.button(label="たたかう", emoji="⚔️", style=discord.ButtonStyle.primary, row=0)
+    async def cmd_attack(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if not self._check_member(interaction):
+            await interaction.response.send_message("行動できる参加メンバーのみ操作できます。", ephemeral=True)
+            return
+        await self.cog.submit_rpg_action(interaction, self.session, interaction.user.id, "attack", "", selected_cmd=0)
+
+    @discord.ui.button(label="まほう", emoji="✨", style=discord.ButtonStyle.primary, row=0)
+    async def cmd_magic(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if not self._check_member(interaction):
+            await interaction.response.send_message("行動できる参加メンバーのみ操作できます。", ephemeral=True)
+            return
+        await interaction.response.send_message(
+            "✨ 使うまほうを選んでください：",
+            view=RpgSpellSelectView(self.cog, self.session, interaction.user.id),
+            ephemeral=True,
+        )
+
+    @discord.ui.button(label="どうぐ", emoji="🎒", style=discord.ButtonStyle.secondary, row=0)
+    async def cmd_item(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if not self._check_member(interaction):
+            await interaction.response.send_message("行動できる参加メンバーのみ操作できます。", ephemeral=True)
+            return
+        await interaction.response.send_message(
+            "🎒 使うどうぐを選んでください：",
+            view=RpgItemSelectView(self.cog, self.session, interaction.user.id),
+            ephemeral=True,
+        )
+
+    @discord.ui.button(label="さくせん", emoji="📋", style=discord.ButtonStyle.secondary, row=0)
+    async def cmd_tactic(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if not self._check_member(interaction):
+            await interaction.response.send_message("行動できる参加メンバーのみ操作できます。", ephemeral=True)
+            return
+        await interaction.response.send_message(
+            "📋 さくせんを選んでください（`ぼうぎょ専念`は即座に防御します）：",
+            view=RpgTacticSelectView(self.cog, self.session, interaction.user.id),
+            ephemeral=True,
+        )
+
+    @discord.ui.button(label="にげる", emoji="🏃", style=discord.ButtonStyle.danger, row=0)
+    async def cmd_flee(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if interaction.user.id != self.session.leader_id and self.session.mode == "coop":
+            await interaction.response.send_message("マルチバトルで撤退できるのはリーダーだけです。", ephemeral=True)
+            return
+        if self.session.get_member(interaction.user.id) is None:
+            await interaction.response.send_message("このバトルの参加者ではありません。", ephemeral=True)
+            return
+        await self.cog.handle_rpg_flee(interaction, self.session)
+
+    async def _on_force_turn(self, interaction: discord.Interaction) -> None:
+        if interaction.user.id != self.session.leader_id:
+            await interaction.response.send_message("強制ターン進行はリーダーのみ実行できます。", ephemeral=True)
+            return
+        await self.cog.resolve_rpg_turn_and_update(interaction, self.session)
+
+
 class PetCog(commands.GroupCog, group_name="pet", group_description="ペットの飼育"):
     """ペットの迎え入れとお世話。"""
 
@@ -673,6 +948,7 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         self._dungeon_cooldowns: dict[tuple[int, int], float] = {}
         self._scout_cooldowns: dict[tuple[int, int], float] = {}
         self._active_raids: dict[int, RaidSession] = {}
+        self._active_rpg_battles: dict[int, RpgBattleSession] = {}
         self._last_battle_announce: dict[int, str] = {}
         self._last_raid_spawn: dict[int, str] = {}
         self.vc_food_loop.start()
@@ -1974,6 +2250,379 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             inline=False,
         )
         await interaction.response.send_message(embed=embed)
+
+    # ==========================================================================
+    # RPGコマンドバトル（ソロ専用 ＆ 最大4人協力マルチ対応）
+    # ==========================================================================
+    async def _fetch_rpg_message(self, session: RpgBattleSession) -> discord.Message | None:
+        if session.message_id is None:
+            return None
+        return await self._fetch_panel_message(session.channel_id, session.message_id)
+
+    async def _grant_rpg_rewards(
+        self,
+        guild: discord.Guild,
+        session: RpgBattleSession,
+        fallback_channel: discord.abc.Messageable | None,
+    ) -> str:
+        boss = session.boss_info
+        reward_xp = int(boss["reward_xp"])
+        reward_food = int(boss["reward_food"])
+        drop_pool = tuple(boss["drop_items"])  # type: ignore[arg-type]
+        lines: list[str] = []
+
+        for m in session.party:
+            old_pet = self.store.get(guild.id, m.user_id)
+            old_lv = old_pet.level if old_pet else 1
+            updated_pet, _ = self.store.apply_adventure_result(
+                guild.id,
+                m.user_id,
+                xp_gain=reward_xp,
+                food_gain=reward_food,
+                dungeon_delta=1 if session.mode == "solo" else 0,
+                raid_delta=1 if session.mode == "coop" else 0,
+                raid_damage=m.total_damage if session.mode == "coop" else 0,
+            )
+            drop_key = drop_pool[hash((session.created_at, m.user_id)) % len(drop_pool)]
+            self.store.add_item(guild.id, m.user_id, str(drop_key), 1)
+            drop_info = ITEMS.get(str(drop_key))
+            drop_name = f"{drop_info['emoji']} {drop_info['name']}" if drop_info else str(drop_key)
+            lines.append(
+                f"• <@{m.user_id}>（**{m.pet_name}**）: 成長+{reward_xp} / エサ+{reward_food} / {drop_name}（総ダメ {m.total_damage:,}）"
+            )
+            if updated_pet is not None:
+                member = guild.get_member(m.user_id)
+                if member is not None:
+                    await self._maybe_celebrate_final_evolution(
+                        guild, member, updated_pet, old_lv, updated_pet.level, fallback_channel=fallback_channel
+                    )
+        return "\n".join(lines)
+
+    async def handle_rpg_coop_join(
+        self,
+        interaction: discord.Interaction,
+        session: RpgBattleSession,
+    ) -> None:
+        ctx = self._require_guild_member(interaction)
+        if ctx is None:
+            await interaction.response.send_message("サーバー内でのみ使えます。", ephemeral=True)
+            return
+        guild, member = ctx
+        if session.phase != "lobby":
+            await interaction.response.send_message("このバトルはすでに開始または終了しています。", ephemeral=True)
+            return
+        if session.get_member(member.id) is not None:
+            await interaction.response.send_message("すでに参加しています！下のプルダウンから職業変更も可能です。", ephemeral=True)
+            return
+        if len(session.party) >= 4:
+            await interaction.response.send_message("パーティは満員（4/4人）です。", ephemeral=True)
+            return
+        pet = self.store.get(guild.id, member.id)
+        if pet is None:
+            await interaction.response.send_message("先に `/pet menu` でペットを迎えてください。", ephemeral=True)
+            return
+
+        equip = self.store.get_equipped(guild.id, member.id)
+        pm = build_party_member(member.id, member.display_name, pet, equip_key=equip)
+        session.party.append(pm)
+        session.last_messages = (
+            f"{pm.pet_name}（{pm.job_name} / Lv.{pm.level}）が パーティに くわわった！",
+            f"現在 {len(session.party)}/4人 参加中！ リーダーの開始を待っています……",
+        )
+        png = render_rpg_battle_png(session)
+        embed = _rpg_battle_embed(session, filename="rpg_battle.png")
+        await interaction.response.edit_message(
+            embed=embed,
+            attachments=[discord.File(io.BytesIO(png), filename="rpg_battle.png")],
+            view=RpgCoopLobbyView(self, session),
+        )
+
+    async def handle_rpg_job_change(
+        self,
+        interaction: discord.Interaction,
+        session: RpgBattleSession,
+        job_key: str,
+    ) -> None:
+        ctx = self._require_guild_member(interaction)
+        if ctx is None or session.phase != "lobby":
+            await interaction.response.send_message("現在は職業変更できません。", ephemeral=True)
+            return
+        guild, member = ctx
+        existing = session.get_member(member.id)
+        if existing is None:
+            await interaction.response.send_message("先に「参加する」ボタンを押してください。", ephemeral=True)
+            return
+        pet = self.store.get(guild.id, member.id)
+        if pet is None:
+            return
+        equip = self.store.get_equipped(guild.id, member.id)
+        rebuilt = build_party_member(member.id, member.display_name, pet, equip_key=equip, job_key=job_key)
+        idx = session.party.index(existing)
+        session.party[idx] = rebuilt
+        session.last_messages = (
+            f"{rebuilt.pet_name} は 職業を『{rebuilt.job_name}』に 変更した！",
+            f"現在 {len(session.party)}/4人 参加中！ リーダーの開始を待っています……",
+        )
+        png = render_rpg_battle_png(session)
+        embed = _rpg_battle_embed(session, filename="rpg_battle.png")
+        await interaction.response.edit_message(
+            embed=embed,
+            attachments=[discord.File(io.BytesIO(png), filename="rpg_battle.png")],
+            view=RpgCoopLobbyView(self, session),
+        )
+
+    async def handle_rpg_coop_start(
+        self,
+        interaction: discord.Interaction,
+        session: RpgBattleSession,
+    ) -> None:
+        if interaction.user.id != session.leader_id:
+            await interaction.response.send_message("バトルを開始できるのはリーダーだけです。", ephemeral=True)
+            return
+        if session.phase != "lobby":
+            await interaction.response.send_message("すでに開始されています。", ephemeral=True)
+            return
+        session.phase = "active"
+        session.turn = 1
+        intro = session.boss_info["intro"]
+        session.last_messages = (str(intro[0]), str(intro[1]))  # type: ignore[index]
+        png = render_rpg_battle_png(session)
+        embed = _rpg_battle_embed(session, filename="rpg_battle.png")
+        await interaction.response.edit_message(
+            embed=embed,
+            attachments=[discord.File(io.BytesIO(png), filename="rpg_battle.png")],
+            view=RpgBattleView(self, session),
+        )
+
+    async def submit_rpg_action(
+        self,
+        interaction: discord.Interaction,
+        session: RpgBattleSession,
+        user_id: int,
+        kind: str,
+        detail: str,
+        *,
+        selected_cmd: int,
+    ) -> None:
+        if session.phase != "active":
+            if interaction.response.is_done():
+                await interaction.followup.send("このバトルはすでに終了しています。", ephemeral=True)
+            else:
+                await interaction.response.send_message("このバトルはすでに終了しています。", ephemeral=True)
+            return
+        member = session.get_member(user_id)
+        if member is None or not member.alive:
+            if not interaction.response.is_done():
+                await interaction.response.send_message("現在行動できません。", ephemeral=True)
+            return
+        member.pending_action = (kind, detail)
+        session.selected_cmd = selected_cmd
+
+        if session.mode == "solo" or session.all_alive_ready():
+            await self.resolve_rpg_turn_and_update(interaction, session)
+            return
+
+        # マルチで他メンバーの入力待ち
+        waiting = [m.pet_name for m in session.party if m.alive and m.pending_action is None]
+        if interaction.response.is_done():
+            await interaction.followup.send(f"✅ 行動を予約しました！（入力待ち: {', '.join(waiting)}）", ephemeral=True)
+        else:
+            await interaction.response.send_message(
+                f"✅ 行動を予約しました！（入力待ち: {', '.join(waiting)}）",
+                ephemeral=True,
+            )
+        msg = await self._fetch_rpg_message(session)
+        if msg is not None:
+            png = render_rpg_battle_png(session)
+            try:
+                await msg.edit(
+                    embed=_rpg_battle_embed(session, filename="rpg_battle.png"),
+                    attachments=[discord.File(io.BytesIO(png), filename="rpg_battle.png")],
+                    view=RpgBattleView(self, session),
+                )
+            except discord.HTTPException:
+                pass
+
+    async def resolve_rpg_turn_and_update(
+        self,
+        interaction: discord.Interaction,
+        session: RpgBattleSession,
+    ) -> None:
+        if session.phase != "active":
+            return
+        if not interaction.response.is_done():
+            await interaction.response.defer(ephemeral=True)
+
+        outcome: TurnOutcome = session.resolve_turn()
+        use_gif = outcome.total_player_dmg > 0
+        filename = "rpg_turn.gif" if use_gif else "rpg_battle.png"
+        media_bytes = render_rpg_turn_gif(session, outcome) if use_gif else render_rpg_battle_png(session)
+
+        view: discord.ui.View | None = RpgBattleView(self, session) if session.phase == "active" else None
+        footer: str | None = None
+        reward_text = ""
+        if session.phase == "victory":
+            self._active_rpg_battles.pop(session.channel_id, None)
+            footer = "🎉 勝利！ 報酬を全員に配布しました！"
+            if interaction.guild is not None:
+                ch = interaction.channel if isinstance(interaction.channel, (discord.TextChannel, discord.Thread)) else None
+                reward_text = await self._grant_rpg_rewards(interaction.guild, session, ch)
+        elif session.phase == "defeat":
+            self._active_rpg_battles.pop(session.channel_id, None)
+            footer = "💀 敗北… 育成や職業編成を見直して再挑戦しよう！"
+
+        embed = _rpg_battle_embed(session, filename=filename, footer_note=footer)
+        if outcome.log_lines:
+            embed.add_field(name=f"📜 ターン {session.turn} ログ", value="\n".join(outcome.log_lines)[:1024], inline=False)
+        if reward_text:
+            embed.add_field(name="🎁 討伐報酬", value=reward_text[:1024], inline=False)
+
+        msg = await self._fetch_rpg_message(session)
+        if msg is not None:
+            try:
+                await msg.edit(
+                    embed=embed,
+                    attachments=[discord.File(io.BytesIO(media_bytes), filename=filename)],
+                    view=view,
+                )
+            except discord.HTTPException:
+                logger.warning("RPGバトル画面の更新に失敗しました", exc_info=True)
+
+        try:
+            await interaction.delete_original_response()
+        except discord.HTTPException:
+            pass
+
+    async def handle_rpg_flee(
+        self,
+        interaction: discord.Interaction,
+        session: RpgBattleSession,
+    ) -> None:
+        session.phase = "fled"
+        session.selected_cmd = 4
+        session.last_messages = ("パーティは すばやく にげだした！", "また 体制を整えて 挑戦しよう！")
+        self._active_rpg_battles.pop(session.channel_id, None)
+        png = render_rpg_battle_png(session)
+        embed = _rpg_battle_embed(session, filename="rpg_battle.png", footer_note="🏃 バトルから撤退しました")
+        await interaction.response.edit_message(
+            embed=embed,
+            attachments=[discord.File(io.BytesIO(png), filename="rpg_battle.png")],
+            view=None,
+        )
+
+    @app_commands.command(name="rpg_solo", description="ソロ専用のRPGコマンドバトルに挑戦します")
+    @app_commands.describe(boss="挑戦するボス（省略時はソロ試練）", job="職業（省略時は種族の標準職）")
+    @app_commands.choices(boss=RPG_SOLO_BOSS_CHOICES, job=RPG_JOB_CHOICES)
+    @app_commands.guild_only()
+    async def rpg_solo(
+        self,
+        interaction: discord.Interaction,
+        boss: app_commands.Choice[str] | None = None,
+        job: app_commands.Choice[str] | None = None,
+    ) -> None:
+        ctx = self._require_guild_member(interaction)
+        if ctx is None:
+            await interaction.response.send_message("サーバー内でのみ使えます。", ephemeral=True)
+            return
+        guild, member = ctx
+        pet = self.store.get(guild.id, member.id)
+        if pet is None:
+            await interaction.response.send_message("先に `/pet menu` でペットを迎えてください。", ephemeral=True)
+            return
+
+        ch_id = interaction.channel_id or 0
+        existing = self._active_rpg_battles.get(ch_id)
+        if existing is not None and existing.phase in ("lobby", "active") and (time.time() - existing.created_at) < 1200:
+            await interaction.response.send_message("このチャンネルでは別のRPGバトルが進行中です。", ephemeral=True)
+            return
+
+        boss_key = boss.value if boss else "solo_trial"
+        boss_info = RPG_BOSSES[boss_key]
+        equip = self.store.get_equipped(guild.id, member.id)
+        pm = build_party_member(member.id, member.display_name, pet, equip_key=equip, job_key=job.value if job else None)
+        intro = boss_info["intro"]
+        session = RpgBattleSession(
+            guild_id=guild.id,
+            channel_id=ch_id,
+            leader_id=member.id,
+            mode="solo",
+            boss_key=boss_key,
+            boss_hp=int(boss_info["max_hp"]),
+            boss_max_hp=int(boss_info["max_hp"]),
+            party=[pm],
+            phase="active",
+            turn=1,
+            last_messages=(str(intro[0]), str(intro[1])),  # type: ignore[index]
+        )
+        self._active_rpg_battles[ch_id] = session
+        await interaction.response.defer()
+        png = render_rpg_battle_png(session)
+        embed = _rpg_battle_embed(session, filename="rpg_battle.png")
+        sent = await interaction.followup.send(
+            embed=embed,
+            file=discord.File(io.BytesIO(png), filename="rpg_battle.png"),
+            view=RpgBattleView(self, session),
+            wait=True,
+        )
+        session.message_id = sent.id
+
+    @app_commands.command(name="rpg_coop", description="最大4人で協力するRPGコマンドバトルを募集します")
+    @app_commands.describe(boss="挑戦するボス（省略時はラスボス）", job="自分の職業（省略時は種族の標準職）")
+    @app_commands.choices(boss=RPG_COOP_BOSS_CHOICES, job=RPG_JOB_CHOICES)
+    @app_commands.guild_only()
+    async def rpg_coop(
+        self,
+        interaction: discord.Interaction,
+        boss: app_commands.Choice[str] | None = None,
+        job: app_commands.Choice[str] | None = None,
+    ) -> None:
+        ctx = self._require_guild_member(interaction)
+        if ctx is None:
+            await interaction.response.send_message("サーバー内でのみ使えます。", ephemeral=True)
+            return
+        guild, member = ctx
+        pet = self.store.get(guild.id, member.id)
+        if pet is None:
+            await interaction.response.send_message("先に `/pet menu` でペットを迎えてください。", ephemeral=True)
+            return
+
+        ch_id = interaction.channel_id or 0
+        existing = self._active_rpg_battles.get(ch_id)
+        if existing is not None and existing.phase in ("lobby", "active") and (time.time() - existing.created_at) < 1200:
+            await interaction.response.send_message("このチャンネルでは別のRPGバトルが進行中です。", ephemeral=True)
+            return
+
+        boss_key = boss.value if boss else "coop_final"
+        boss_info = RPG_BOSSES[boss_key]
+        equip = self.store.get_equipped(guild.id, member.id)
+        pm = build_party_member(member.id, member.display_name, pet, equip_key=equip, job_key=job.value if job else None)
+        session = RpgBattleSession(
+            guild_id=guild.id,
+            channel_id=ch_id,
+            leader_id=member.id,
+            mode="coop",
+            boss_key=boss_key,
+            boss_hp=int(boss_info["max_hp"]),
+            boss_max_hp=int(boss_info["max_hp"]),
+            party=[pm],
+            phase="lobby",
+            turn=0,
+            last_messages=(
+                f"{boss_info['name']} 討伐パーティ募集中！（現在 1/4人）",
+                "「参加する」ボタンで仲間に加わろう！",
+            ),
+        )
+        self._active_rpg_battles[ch_id] = session
+        await interaction.response.defer()
+        png = render_rpg_battle_png(session)
+        embed = _rpg_battle_embed(session, filename="rpg_battle.png")
+        sent = await interaction.followup.send(
+            embed=embed,
+            file=discord.File(io.BytesIO(png), filename="rpg_battle.png"),
+            view=RpgCoopLobbyView(self, session),
+            wait=True,
+        )
+        session.message_id = sent.id
 
     @tasks.loop(seconds=60)
     async def event_schedule_loop(self) -> None:
