@@ -35,6 +35,16 @@ FORM_NAMES: dict[str, tuple[str, str, str]] = {
     "cat": ("こねこ", "ねこ", "月影の猫"),
     "owl": ("ひなふくろう", "ふくろう", "賢者のフクロウ"),
     "fox": ("こぎつね", "きつね", "九尾のキツネ"),
+    "dragon": ("蒼穹の子竜", "蒼穹の翼竜", "星天の古龍"),
+    "unicorn": ("星の仔馬", "月光のユニコーン", "天駆ける聖獣"),
+    "phoenix": ("紅のひな鳥", "炎翼のフェニックス", "不滅の紅蓮鳥"),
+}
+
+# スカウトで出会える特別なりすモン
+SPECIAL_SPECIES: dict[str, dict[str, str]] = {
+    "dragon": {"name": "蒼穹の子竜", "emoji": "🐉", "flavor": "空の果てから舞い降りた特別な相棒"},
+    "unicorn": {"name": "星月のユニコーン", "emoji": "🦄", "flavor": "星明かりをまとう気高い相棒"},
+    "phoenix": {"name": "紅蓮のフェニックス", "emoji": "🔥", "flavor": "不滅の炎を宿す伝説の相棒"},
 }
 
 # 旧・3段階レベルの必要成長量。移行用。
@@ -107,6 +117,40 @@ CREATE TABLE IF NOT EXISTS pet_owner_panels (
     channel_id INTEGER NOT NULL,
     message_id INTEGER NOT NULL,
     PRIMARY KEY (guild_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS pet_records (
+    guild_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    battle_wins INTEGER NOT NULL DEFAULT 0,
+    battle_losses INTEGER NOT NULL DEFAULT 0,
+    dungeon_clears INTEGER NOT NULL DEFAULT 0,
+    raid_clears INTEGER NOT NULL DEFAULT 0,
+    raid_damage_total INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (guild_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS pet_inventory (
+    guild_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    item_key TEXT NOT NULL,
+    quantity INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (guild_id, user_id, item_key)
+);
+CREATE TABLE IF NOT EXISTS pet_equipment (
+    guild_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    equip_key TEXT,
+    PRIMARY KEY (guild_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS pet_settings (
+    guild_id INTEGER PRIMARY KEY,
+    battle_start_hour INTEGER,
+    battle_end_hour INTEGER,
+    battle_announce_channel_id INTEGER,
+    raid_weekday INTEGER,
+    raid_hour INTEGER,
+    raid_tier TEXT,
+    raid_channel_id INTEGER,
+    reward_channel_id INTEGER
 );
 """
 
@@ -281,7 +325,12 @@ class Pet:
 
     @property
     def species_info(self) -> dict[str, str]:
-        return SPECIES.get(self.species) or LEGACY_SPECIES.get(self.species) or SPECIES["dog"]
+        return (
+            SPECIES.get(self.species)
+            or SPECIAL_SPECIES.get(self.species)
+            or LEGACY_SPECIES.get(self.species)
+            or SPECIES["dog"]
+        )
 
 
 @dataclass(frozen=True)
@@ -291,6 +340,27 @@ class CareResult:
     pet: Pet | None
     leveled_from: int = 0
     leveled_to: int = 0
+
+
+@dataclass(frozen=True)
+class PetRecord:
+    battle_wins: int = 0
+    battle_losses: int = 0
+    dungeon_clears: int = 0
+    raid_clears: int = 0
+    raid_damage_total: int = 0
+
+
+@dataclass(frozen=True)
+class PetGuildSettings:
+    battle_start_hour: int | None = None
+    battle_end_hour: int | None = None
+    battle_announce_channel_id: int | None = None
+    raid_weekday: int | None = None
+    raid_hour: int | None = None
+    raid_tier: str | None = None
+    raid_channel_id: int | None = None
+    reward_channel_id: int | None = None
 
 
 def apply_decay(pet: Pet, now: float | None = None) -> Pet:
@@ -710,3 +780,268 @@ class PetStore:
                 """
             ).fetchall()
         return [self._row_to_pet(row) for row in rows]
+
+    def get_record(self, guild_id: int, user_id: int) -> PetRecord:
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT battle_wins, battle_losses, dungeon_clears, raid_clears, raid_damage_total
+                FROM pet_records
+                WHERE guild_id = ? AND user_id = ?
+                """,
+                (guild_id, user_id),
+            ).fetchone()
+        if row is None:
+            return PetRecord()
+        return PetRecord(
+            battle_wins=int(row[0]),
+            battle_losses=int(row[1]),
+            dungeon_clears=int(row[2]),
+            raid_clears=int(row[3]),
+            raid_damage_total=int(row[4]),
+        )
+
+    def apply_adventure_result(
+        self,
+        guild_id: int,
+        user_id: int,
+        *,
+        xp_gain: int = 0,
+        food_gain: int = 0,
+        energy_cost: float = 0.0,
+        hunger_cost: float = 0.0,
+        battle_win: int = 0,
+        battle_loss: int = 0,
+        dungeon_clear: int = 0,
+        raid_clear: int = 0,
+        raid_damage: int = 0,
+    ) -> tuple[Pet | None, int, int]:
+        """バトル・ダンジョン・レイドの報酬・消費・戦績をまとめて反映する。"""
+        with self._lock:
+            pet = self._fetch(guild_id, user_id)
+            if pet is None:
+                return None, 0, 0
+            pet = apply_decay(pet)
+            old_level = pet.level
+            max_xp = total_food_for_level(MAX_LEVEL)
+            new_xp = min(max_xp, pet.xp + max(0, int(xp_gain)))
+            new_food = min(FOOD_MAX, max(0, pet.food + int(food_gain)))
+            updated = replace(
+                pet,
+                xp=new_xp,
+                food=new_food,
+                energy=clamp(pet.energy - energy_cost),
+                hunger=clamp(pet.hunger - hunger_cost),
+            )
+            self._write(updated)
+            if any((battle_win, battle_loss, dungeon_clear, raid_clear, raid_damage)):
+                self._conn.execute(
+                    """
+                    INSERT INTO pet_records (
+                        guild_id, user_id, battle_wins, battle_losses,
+                        dungeon_clears, raid_clears, raid_damage_total
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(guild_id, user_id) DO UPDATE SET
+                        battle_wins = pet_records.battle_wins + excluded.battle_wins,
+                        battle_losses = pet_records.battle_losses + excluded.battle_losses,
+                        dungeon_clears = pet_records.dungeon_clears + excluded.dungeon_clears,
+                        raid_clears = pet_records.raid_clears + excluded.raid_clears,
+                        raid_damage_total = pet_records.raid_damage_total + excluded.raid_damage_total
+                    """,
+                    (
+                        guild_id,
+                        user_id,
+                        max(0, int(battle_win)),
+                        max(0, int(battle_loss)),
+                        max(0, int(dungeon_clear)),
+                        max(0, int(raid_clear)),
+                        max(0, int(raid_damage)),
+                    ),
+                )
+                self._conn.commit()
+            return updated, old_level, updated.level
+
+    def set_species(self, guild_id: int, user_id: int, species: str, new_name: str | None = None) -> Pet | None:
+        """スカウトした特別りすモンを相棒として迎える（レベル・育成は引き継ぐ）。"""
+        if species not in SPECIES and species not in SPECIAL_SPECIES:
+            return None
+        with self._lock:
+            pet = self._fetch(guild_id, user_id)
+            if pet is None:
+                return None
+            pet = apply_decay(pet)
+            name = normalize_name(new_name) if new_name else pet.name
+            updated = replace(pet, species=species, name=name or pet.name)
+            self._write(updated)
+            return updated
+
+    def add_item(self, guild_id: int, user_id: int, item_key: str, amount: int = 1) -> int:
+        if amount <= 0:
+            return 0
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO pet_inventory (guild_id, user_id, item_key, quantity)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(guild_id, user_id, item_key) DO UPDATE SET
+                    quantity = pet_inventory.quantity + excluded.quantity
+                """,
+                (guild_id, user_id, item_key, int(amount)),
+            )
+            self._conn.commit()
+            row = self._conn.execute(
+                "SELECT quantity FROM pet_inventory WHERE guild_id = ? AND user_id = ? AND item_key = ?",
+                (guild_id, user_id, item_key),
+            ).fetchone()
+            return int(row[0]) if row else 0
+
+    def get_inventory(self, guild_id: int, user_id: int) -> dict[str, int]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT item_key, quantity FROM pet_inventory WHERE guild_id = ? AND user_id = ? AND quantity > 0",
+                (guild_id, user_id),
+            ).fetchall()
+        return {str(k): int(q) for k, q in rows}
+
+    def consume_item(self, guild_id: int, user_id: int, item_key: str, amount: int = 1) -> bool:
+        if amount <= 0:
+            return False
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT quantity FROM pet_inventory WHERE guild_id = ? AND user_id = ? AND item_key = ?",
+                (guild_id, user_id, item_key),
+            ).fetchone()
+            if row is None or int(row[0]) < amount:
+                return False
+            new_qty = int(row[0]) - amount
+            if new_qty <= 0:
+                self._conn.execute(
+                    "DELETE FROM pet_inventory WHERE guild_id = ? AND user_id = ? AND item_key = ?",
+                    (guild_id, user_id, item_key),
+                )
+            else:
+                self._conn.execute(
+                    "UPDATE pet_inventory SET quantity = ? WHERE guild_id = ? AND user_id = ? AND item_key = ?",
+                    (new_qty, guild_id, user_id, item_key),
+                )
+            self._conn.commit()
+            return True
+
+    def equip_item(self, guild_id: int, user_id: int, equip_key: str | None) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO pet_equipment (guild_id, user_id, equip_key)
+                VALUES (?, ?, ?)
+                ON CONFLICT(guild_id, user_id) DO UPDATE SET
+                    equip_key = excluded.equip_key
+                """,
+                (guild_id, user_id, equip_key),
+            )
+            self._conn.commit()
+
+    def get_equipped(self, guild_id: int, user_id: int) -> str | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT equip_key FROM pet_equipment WHERE guild_id = ? AND user_id = ?",
+                (guild_id, user_id),
+            ).fetchone()
+        return str(row[0]) if row and row[0] else None
+
+    def get_pet_settings(self, guild_id: int) -> PetGuildSettings:
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT battle_start_hour, battle_end_hour, battle_announce_channel_id,
+                       raid_weekday, raid_hour, raid_tier, raid_channel_id, reward_channel_id
+                FROM pet_settings WHERE guild_id = ?
+                """,
+                (guild_id,),
+            ).fetchone()
+        if row is None:
+            return PetGuildSettings()
+        return PetGuildSettings(
+            battle_start_hour=row[0],
+            battle_end_hour=row[1],
+            battle_announce_channel_id=row[2],
+            raid_weekday=row[3],
+            raid_hour=row[4],
+            raid_tier=row[5],
+            raid_channel_id=row[6],
+            reward_channel_id=row[7],
+        )
+
+    def list_pet_settings(self) -> list[tuple[int, PetGuildSettings]]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT guild_id, battle_start_hour, battle_end_hour, battle_announce_channel_id,
+                       raid_weekday, raid_hour, raid_tier, raid_channel_id, reward_channel_id
+                FROM pet_settings
+                """
+            ).fetchall()
+        result: list[tuple[int, PetGuildSettings]] = []
+        for row in rows:
+            result.append(
+                (
+                    int(row[0]),
+                    PetGuildSettings(
+                        battle_start_hour=row[1],
+                        battle_end_hour=row[2],
+                        battle_announce_channel_id=row[3],
+                        raid_weekday=row[4],
+                        raid_hour=row[5],
+                        raid_tier=row[6],
+                        raid_channel_id=row[7],
+                        reward_channel_id=row[8],
+                    ),
+                )
+            )
+        return result
+
+    def update_pet_settings(self, guild_id: int, **kwargs: int | str | None) -> PetGuildSettings:
+        current = self.get_pet_settings(guild_id)
+        merged = {
+            "battle_start_hour": current.battle_start_hour,
+            "battle_end_hour": current.battle_end_hour,
+            "battle_announce_channel_id": current.battle_announce_channel_id,
+            "raid_weekday": current.raid_weekday,
+            "raid_hour": current.raid_hour,
+            "raid_tier": current.raid_tier,
+            "raid_channel_id": current.raid_channel_id,
+            "reward_channel_id": current.reward_channel_id,
+        }
+        for k, v in kwargs.items():
+            if k in merged:
+                merged[k] = v
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO pet_settings (
+                    guild_id, battle_start_hour, battle_end_hour, battle_announce_channel_id,
+                    raid_weekday, raid_hour, raid_tier, raid_channel_id, reward_channel_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(guild_id) DO UPDATE SET
+                    battle_start_hour = excluded.battle_start_hour,
+                    battle_end_hour = excluded.battle_end_hour,
+                    battle_announce_channel_id = excluded.battle_announce_channel_id,
+                    raid_weekday = excluded.raid_weekday,
+                    raid_hour = excluded.raid_hour,
+                    raid_tier = excluded.raid_tier,
+                    raid_channel_id = excluded.raid_channel_id,
+                    reward_channel_id = excluded.reward_channel_id
+                """,
+                (
+                    guild_id,
+                    merged["battle_start_hour"],
+                    merged["battle_end_hour"],
+                    merged["battle_announce_channel_id"],
+                    merged["raid_weekday"],
+                    merged["raid_hour"],
+                    merged["raid_tier"],
+                    merged["raid_channel_id"],
+                    merged["reward_channel_id"],
+                ),
+            )
+            self._conn.commit()
+        return self.get_pet_settings(guild_id)

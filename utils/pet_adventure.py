@@ -1,0 +1,797 @@
+"""りすモンのバトル・バトルタイム・ダンジョン・レイド・記念日ボス・スカウト・装備ロジック。"""
+
+from __future__ import annotations
+
+import random
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+
+from utils.pets import Pet, PetGuildSettings, SPECIAL_SPECIES, evolution_stage, growth_stage
+
+JST = timezone(timedelta(hours=9))
+
+# 種族ごとのステータス倍率と固有必殺技（スカウト限定種族も含む）
+SPECIES_COMBAT: dict[str, dict] = {
+    "dog": {
+        "hp_mult": 1.18,
+        "atk_mult": 1.00,
+        "def_mult": 1.10,
+        "spd_mult": 0.96,
+        "crit_bonus": 0.03,
+        "skill_name": "聖護の咆哮",
+        "skill_emoji": "🛡️",
+    },
+    "cat": {
+        "hp_mult": 0.92,
+        "atk_mult": 1.08,
+        "def_mult": 0.92,
+        "spd_mult": 1.22,
+        "crit_bonus": 0.12,
+        "skill_name": "月影連撃",
+        "skill_emoji": "🌙",
+    },
+    "fox": {
+        "hp_mult": 0.96,
+        "atk_mult": 1.22,
+        "def_mult": 0.94,
+        "spd_mult": 1.08,
+        "crit_bonus": 0.08,
+        "skill_name": "九尾の業火",
+        "skill_emoji": "🔥",
+    },
+    "owl": {
+        "hp_mult": 1.08,
+        "atk_mult": 1.02,
+        "def_mult": 1.18,
+        "spd_mult": 1.00,
+        "crit_bonus": 0.06,
+        "skill_name": "賢者の星嵐",
+        "skill_emoji": "✨",
+    },
+    # スカウト限定の特別りすモン
+    "dragon": {
+        "hp_mult": 1.22,
+        "atk_mult": 1.24,
+        "def_mult": 1.12,
+        "spd_mult": 1.05,
+        "crit_bonus": 0.10,
+        "skill_name": "蒼穹の星龍波",
+        "skill_emoji": "🐉",
+    },
+    "unicorn": {
+        "hp_mult": 1.14,
+        "atk_mult": 1.15,
+        "def_mult": 1.16,
+        "spd_mult": 1.24,
+        "crit_bonus": 0.12,
+        "skill_name": "星月の聖角閃",
+        "skill_emoji": "🦄",
+    },
+    "phoenix": {
+        "hp_mult": 1.18,
+        "atk_mult": 1.26,
+        "def_mult": 1.06,
+        "spd_mult": 1.16,
+        "crit_bonus": 0.14,
+        "skill_name": "不滅の紅蓮翼",
+        "skill_emoji": "🔥",
+    },
+}
+
+# 素材・育成アイテム・限定装備の定義
+ITEMS: dict[str, dict] = {
+    # 育成アイテム（使用可能）
+    "premium_food": {
+        "name": "特選おやつ",
+        "emoji": "🍖",
+        "kind": "consumable",
+        "desc": "成長+3・まんぷく+50・愛着度+10",
+    },
+    "energy_drink": {
+        "name": "元気ドリンク",
+        "emoji": "🧪",
+        "kind": "consumable",
+        "desc": "げんき全回復・きれいさ+30",
+    },
+    # 素材
+    "forest_crystal": {
+        "name": "森の結晶",
+        "emoji": "💠",
+        "kind": "material",
+        "desc": "はじまりの森で採れる澄んだ結晶",
+    },
+    "ancient_gear": {
+        "name": "古代の歯車",
+        "emoji": "⚙️",
+        "kind": "material",
+        "desc": "古代の遺跡に眠る不思議な歯車",
+    },
+    "flame_stone": {
+        "name": "紅蓮の炎石",
+        "emoji": "♦️",
+        "kind": "material",
+        "desc": "紅蓮の火山で輝く熱い鉱石",
+    },
+    "star_shard": {
+        "name": "星屑の欠片",
+        "emoji": "🌟",
+        "kind": "material",
+        "desc": "星屑の深淵に舞う希少な欠片",
+    },
+    # 限定装備（装備するとステータス上昇）
+    "forest_collar": {
+        "name": "森の守護首輪",
+        "emoji": "🌿",
+        "kind": "equip",
+        "hp": 45,
+        "atk": 6,
+        "defense": 8,
+        "spd": 4,
+        "crit": 0.02,
+        "desc": "HP+45 / 攻撃+6 / 防御+8 / 素早さ+4",
+    },
+    "ancient_armor": {
+        "name": "古代の守護鎧",
+        "emoji": "🛡️",
+        "kind": "equip",
+        "hp": 90,
+        "atk": 10,
+        "defense": 22,
+        "spd": 4,
+        "crit": 0.03,
+        "desc": "HP+90 / 攻撃+10 / 防御+22 / 素早さ+4",
+    },
+    "flame_claw": {
+        "name": "紅蓮の爪",
+        "emoji": "🔥",
+        "kind": "equip",
+        "hp": 70,
+        "atk": 32,
+        "defense": 10,
+        "spd": 14,
+        "crit": 0.07,
+        "desc": "HP+70 / 攻撃+32 / 防御+10 / 素早さ+14 / 会心+7%",
+    },
+    "star_wings": {
+        "name": "星屑の翼",
+        "emoji": "🌌",
+        "kind": "equip",
+        "hp": 140,
+        "atk": 42,
+        "defense": 26,
+        "spd": 22,
+        "crit": 0.10,
+        "desc": "HP+140 / 攻撃+42 / 防御+26 / 素早さ+22 / 会心+10%",
+    },
+    # 記念日限定ボス報酬装備
+    "santa_hat": {
+        "name": "聖夜のサンタ帽",
+        "emoji": "🎅",
+        "kind": "equip",
+        "hp": 100,
+        "atk": 24,
+        "defense": 18,
+        "spd": 12,
+        "crit": 0.08,
+        "desc": "クリスマス限定装備：HP+100 / 攻撃+24 / 防御+18 / 会心+8%",
+    },
+    "birthday_crown": {
+        "name": "祝福の王冠",
+        "emoji": "🎂",
+        "kind": "equip",
+        "hp": 120,
+        "atk": 28,
+        "defense": 20,
+        "spd": 15,
+        "crit": 0.08,
+        "desc": "誕生日限定装備：HP+120 / 攻撃+28 / 防御+20 / 会心+8%",
+    },
+    "anniversary_crest": {
+        "name": "星輝の周年紋章",
+        "emoji": "👑",
+        "kind": "equip",
+        "hp": 160,
+        "atk": 38,
+        "defense": 28,
+        "spd": 20,
+        "crit": 0.10,
+        "desc": "周年限定装備：HP+160 / 攻撃+38 / 防御+28 / 会心+10%",
+    },
+}
+
+DUNGEONS: dict[str, dict] = {
+    "forest": {
+        "name": "🌲 はじまりの森",
+        "rec_level": 1,
+        "waves": [
+            ("森スライム", "🟢", 70, 14, 6),
+            ("いたずらゴブリン", "👺", 95, 18, 8),
+        ],
+        "boss": ("森の番人トレント", "🌳", 150, 24, 12),
+        "reward_food": 2,
+        "reward_xp": 2,
+        "material": "forest_crystal",
+        "equip": "forest_collar",
+        "equip_chance": 0.25,
+    },
+    "ruins": {
+        "name": "🏛️ 古代の遺跡",
+        "rec_level": 15,
+        "waves": [
+            ("石像ゴーレム", "🪨", 180, 32, 18),
+            ("遺跡の亡霊", "👻", 210, 38, 16),
+        ],
+        "boss": ("古代守護者ガーディアン", "🗿", 340, 48, 24),
+        "reward_food": 3,
+        "reward_xp": 4,
+        "material": "ancient_gear",
+        "equip": "ancient_armor",
+        "equip_chance": 0.25,
+    },
+    "volcano": {
+        "name": "🌋 紅蓮の火山",
+        "rec_level": 35,
+        "waves": [
+            ("溶岩ハウンド", "🔥", 360, 62, 30),
+            ("マグマドレイク", "🦎", 420, 72, 36),
+        ],
+        "boss": ("紅蓮竜イグニス", "🐉", 680, 92, 46),
+        "reward_food": 4,
+        "reward_xp": 6,
+        "material": "flame_stone",
+        "equip": "flame_claw",
+        "equip_chance": 0.28,
+    },
+    "abyss": {
+        "name": "🌌 星屑の深淵",
+        "rec_level": 60,
+        "waves": [
+            ("虚空の騎士", "⚔️", 650, 108, 56),
+            ("星喰らいの獣", "🐺", 760, 124, 64),
+        ],
+        "boss": ("深淵の覇王アビスロード", "👑", 1200, 152, 78),
+        "reward_food": 6,
+        "reward_xp": 10,
+        "material": "star_shard",
+        "equip": "star_wings",
+        "equip_chance": 0.30,
+    },
+}
+
+RAID_TIERS: dict[str, dict] = {
+    "normal": {
+        "name": "🐉 暴走した森竜",
+        "subtitle": "中級レイド（推奨 Lv.10〜 / みんなで協力）",
+        "max_hp": 1800,
+        "defense": 18,
+        "duration_sec": 300,
+        "reward_food": 4,
+        "reward_xp": 4,
+        "mvp_food": 2,
+        "mvp_xp": 2,
+        "drop_item": "premium_food",
+        "color": 0x2ECC71,
+    },
+    "hard": {
+        "name": "🔥 煉獄の魔獣フェンリル",
+        "subtitle": "上級レイド（推奨 Lv.30〜 / みんなで協力）",
+        "max_hp": 4500,
+        "defense": 36,
+        "duration_sec": 300,
+        "reward_food": 6,
+        "reward_xp": 7,
+        "mvp_food": 3,
+        "mvp_xp": 3,
+        "drop_item": "premium_food",
+        "color": 0xE67E22,
+    },
+    "ex": {
+        "name": "🌌 星界の古龍アストラル",
+        "subtitle": "EXレイド（推奨 Lv.50〜 / 総力戦）",
+        "max_hp": 10000,
+        "defense": 60,
+        "duration_sec": 300,
+        "reward_food": 8,
+        "reward_xp": 12,
+        "mvp_food": 4,
+        "mvp_xp": 5,
+        "drop_item": "star_wings",
+        "color": 0x9B59B6,
+    },
+    # 記念日限定ボス
+    "christmas": {
+        "name": "🎅 聖夜の大雪だるまサンタ",
+        "subtitle": "🎄 クリスマス限定ボス（特別装備『聖夜のサンタ帽』ドロップ！）",
+        "max_hp": 3200,
+        "defense": 24,
+        "duration_sec": 300,
+        "reward_food": 6,
+        "reward_xp": 8,
+        "mvp_food": 3,
+        "mvp_xp": 4,
+        "drop_item": "santa_hat",
+        "color": 0xE74C3C,
+    },
+    "birthday": {
+        "name": "🎂 祝福のバースデーケーキ竜",
+        "subtitle": "🎉 誕生日限定ボス（特別装備『祝福の王冠』ドロップ！）",
+        "max_hp": 3200,
+        "defense": 24,
+        "duration_sec": 300,
+        "reward_food": 6,
+        "reward_xp": 8,
+        "mvp_food": 3,
+        "mvp_xp": 4,
+        "drop_item": "birthday_crown",
+        "color": 0xF39C12,
+    },
+    "anniversary": {
+        "name": "👑 周年記念・星輝の守護神",
+        "subtitle": "✨ 周年限定ボス（特別装備『星輝の周年紋章』ドロップ！）",
+        "max_hp": 6000,
+        "defense": 40,
+        "duration_sec": 300,
+        "reward_food": 8,
+        "reward_xp": 12,
+        "mvp_food": 4,
+        "mvp_xp": 5,
+        "drop_item": "anniversary_crest",
+        "color": 0xD4AF37,
+    },
+}
+
+
+def is_battle_time(settings: PetGuildSettings, now: datetime | None = None) -> bool:
+    """現在時刻（日本時間）が設定されたバトルタイム内かどうかを返す。"""
+    if settings.battle_start_hour is None or settings.battle_end_hour is None:
+        return False
+    current = now.astimezone(JST) if now is not None else datetime.now(JST)
+    hour = current.hour
+    start = int(settings.battle_start_hour)
+    end = int(settings.battle_end_hour)
+    if start == end:
+        return True
+    if start < end:
+        return start <= hour < end
+    return hour >= start or hour < end
+
+
+@dataclass(frozen=True)
+class CombatStats:
+    max_hp: int
+    atk: int
+    defense: int
+    spd: int
+    crit_rate: float
+    skill_name: str
+    skill_emoji: str
+    stage_name: str
+    equip_label: str = "なし"
+
+
+def compute_combat_stats(pet: Pet, equipped_key: str | None = None) -> CombatStats:
+    """ペットのレベル・進化段階・種族・愛着度・装備から戦闘ステータスを算出する。"""
+    spec = SPECIES_COMBAT.get(pet.species, SPECIES_COMBAT["dog"])
+    lv = pet.level
+    stage = evolution_stage(lv)
+    stage_mult = {1: 1.0, 2: 1.15, 3: 1.35}[stage]
+    bond_mult = 1.0 + (max(0.0, min(100.0, pet.happiness)) / 100.0) * 0.15
+    cond_mult = 0.88 if (pet.hunger < 15 or pet.energy < 15) else 1.0
+
+    total_mult = stage_mult * bond_mult * cond_mult
+    max_hp = int(round((110 + lv * 14) * spec["hp_mult"] * total_mult))
+    atk = int(round((22 + lv * 3.4) * spec["atk_mult"] * total_mult))
+    defense = int(round((10 + lv * 1.8) * spec["def_mult"] * total_mult))
+    spd = int(round((16 + lv * 1.4) * spec["spd_mult"] * stage_mult))
+    crit_rate = 0.08 + spec["crit_bonus"] + (pet.happiness / 100.0) * 0.08
+
+    equip_label = "なし"
+    if equipped_key and equipped_key in ITEMS and ITEMS[equipped_key]["kind"] == "equip":
+        eq = ITEMS[equipped_key]
+        max_hp += int(eq.get("hp", 0))
+        atk += int(eq.get("atk", 0))
+        defense += int(eq.get("defense", 0))
+        spd += int(eq.get("spd", 0))
+        crit_rate += float(eq.get("crit", 0.0))
+        equip_label = f"{eq['emoji']} {eq['name']}"
+
+    return CombatStats(
+        max_hp=max(50, max_hp),
+        atk=max(10, atk),
+        defense=max(5, defense),
+        spd=max(8, spd),
+        crit_rate=min(0.55, crit_rate),
+        skill_name=str(spec["skill_name"]),
+        skill_emoji=str(spec["skill_emoji"]),
+        stage_name=growth_stage(lv, pet.species),
+        equip_label=equip_label,
+    )
+
+
+def hp_bar(current: int, maximum: int, width: int = 12) -> str:
+    ratio = max(0.0, min(1.0, current / max(1, maximum)))
+    filled = int(round(ratio * width))
+    return "█" * filled + "░" * (width - filled)
+
+
+def _calc_damage(
+    atk: int,
+    target_def: int,
+    crit_rate: float,
+    *,
+    multiplier: float = 1.0,
+) -> tuple[int, bool]:
+    base = max(6.0, atk * multiplier - target_def * 0.45)
+    variance = random.uniform(0.88, 1.14)
+    is_crit = random.random() < crit_rate
+    dmg = base * variance * (1.5 if is_crit else 1.0)
+    return max(5, int(round(dmg))), is_crit
+
+
+@dataclass(frozen=True)
+class PvpBattleResult:
+    winner_id: int
+    loser_id: int
+    turns: int
+    hp_a: int
+    hp_b: int
+    stats_a: CombatStats
+    stats_b: CombatStats
+    logs: list[str]
+
+
+def simulate_pvp_battle(
+    pet_a: Pet,
+    pet_b: Pet,
+    *,
+    equip_a: str | None = None,
+    equip_b: str | None = None,
+) -> PvpBattleResult:
+    """2匹のペットによるターン制オートバトルを実行する。"""
+    sa = compute_combat_stats(pet_a, equip_a)
+    sb = compute_combat_stats(pet_b, equip_b)
+    hp_a = sa.max_hp
+    hp_b = sb.max_hp
+    logs: list[str] = []
+
+    turn = 0
+    for turn in range(1, 16):
+        if sa.spd > sb.spd or (sa.spd == sb.spd and random.random() < 0.5):
+            order = [("a", pet_a, sa), ("b", pet_b, sb)]
+        else:
+            order = [("b", pet_b, sb), ("a", pet_a, sa)]
+
+        for side, attacker, s_atk in order:
+            if hp_a <= 0 or hp_b <= 0:
+                break
+            defender = pet_b if side == "a" else pet_a
+            s_def = sb if side == "a" else sa
+
+            use_skill = (turn % 3 == 0) or (random.random() < 0.20)
+            mult = 1.55 if use_skill else 1.0
+            dmg, is_crit = _calc_damage(s_atk.atk, s_def.defense, s_atk.crit_rate, multiplier=mult)
+
+            if side == "a":
+                hp_b = max(0, hp_b - dmg)
+                rem = hp_b
+            else:
+                hp_a = max(0, hp_a - dmg)
+                rem = hp_a
+
+            crit_tag = " 💥**会心！**" if is_crit else ""
+            if use_skill:
+                logs.append(
+                    f"T{turn}: {s_atk.skill_emoji} **{attacker.name}** の『{s_atk.skill_name}』！"
+                    f" **{defender.name}** に **{dmg}** ダメージ{crit_tag}（残HP {rem}）"
+                )
+            else:
+                logs.append(
+                    f"T{turn}: ⚔️ **{attacker.name}** の攻撃！"
+                    f" **{defender.name}** に **{dmg}** ダメージ{crit_tag}（残HP {rem}）"
+                )
+
+        if hp_a <= 0 or hp_b <= 0:
+            break
+
+    if hp_a > hp_b:
+        winner_id, loser_id = pet_a.user_id, pet_b.user_id
+    elif hp_b > hp_a:
+        winner_id, loser_id = pet_b.user_id, pet_a.user_id
+    else:
+        ratio_a = hp_a / max(1, sa.max_hp)
+        ratio_b = hp_b / max(1, sb.max_hp)
+        if ratio_a > ratio_b or (ratio_a == ratio_b and random.random() < 0.5):
+            winner_id, loser_id = pet_a.user_id, pet_b.user_id
+        else:
+            winner_id, loser_id = pet_b.user_id, pet_a.user_id
+
+    return PvpBattleResult(
+        winner_id=winner_id,
+        loser_id=loser_id,
+        turns=turn,
+        hp_a=hp_a,
+        hp_b=hp_b,
+        stats_a=sa,
+        stats_b=sb,
+        logs=logs,
+    )
+
+
+@dataclass(frozen=True)
+class DungeonResult:
+    tier_key: str
+    dungeon_name: str
+    cleared: bool
+    waves_cleared: int
+    total_waves: int
+    remaining_hp: int
+    max_hp: int
+    boss_name: str
+    xp_gain: int
+    food_gain: int
+    dropped_items: list[tuple[str, int]]
+    logs: list[str]
+
+
+def simulate_dungeon(
+    pet: Pet,
+    tier_key: str,
+    *,
+    equipped_key: str | None = None,
+    battle_time: bool = False,
+) -> DungeonResult:
+    """3ウェーブ（雑魚2戦＋ボス1戦）のソロダンジョン探索（素材・育成アイテム・限定装備ドロップ付き）。"""
+    dungeon = DUNGEONS[tier_key]
+    stats = compute_combat_stats(pet, equipped_key)
+    hp = stats.max_hp
+    logs: list[str] = []
+
+    encounters = [*dungeon["waves"], dungeon["boss"]]
+    waves_cleared = 0
+
+    for idx, (enemy_name, enemy_emoji, enemy_max_hp, enemy_atk, enemy_def) in enumerate(
+        encounters, start=1
+    ):
+        is_boss = idx == len(encounters)
+        e_hp = enemy_max_hp
+        stage_tag = "【BOSS】" if is_boss else f"【第{idx}層】"
+        logs.append(f"{stage_tag} {enemy_emoji} **{enemy_name}**（HP {e_hp}）が現れた！")
+
+        turn = 0
+        while hp > 0 and e_hp > 0 and turn < 12:
+            turn += 1
+            use_skill = (turn % 3 == 0) or (random.random() < 0.22)
+            dmg, is_crit = _calc_damage(
+                stats.atk, enemy_def, stats.crit_rate, multiplier=1.6 if use_skill else 1.0
+            )
+            e_hp = max(0, e_hp - dmg)
+            if e_hp <= 0:
+                crit_tag = "💥" if is_crit else ""
+                if use_skill:
+                    logs.append(
+                        f"　{stats.skill_emoji} **{pet.name}** の『{stats.skill_name}』で **{dmg}**{crit_tag} ダメージ！ **{enemy_name}** を撃破！"
+                    )
+                else:
+                    logs.append(
+                        f"　⚔️ **{pet.name}** の攻撃で **{dmg}**{crit_tag} ダメージ！ **{enemy_name}** を撃破！"
+                    )
+                break
+
+            e_dmg, _ = _calc_damage(enemy_atk, stats.defense, 0.06)
+            hp = max(0, hp - e_dmg)
+
+        if e_hp > 0:
+            logs.append(f"　💨 **{pet.name}** は力尽きて撤退した…（敵残HP {e_hp}）")
+            break
+
+        waves_cleared += 1
+        if not is_boss and hp > 0:
+            heal = int(stats.max_hp * 0.25)
+            hp = min(stats.max_hp, hp + heal)
+            logs.append(f"　✨ 泉を見つけて HP を **{heal}** 回復！（残HP {hp}/{stats.max_hp}）")
+
+    cleared = waves_cleared == len(encounters)
+    dropped_items: list[tuple[str, int]] = []
+    mult = 1.5 if battle_time else 1.0
+
+    if cleared:
+        xp_gain = int(round(int(dungeon["reward_xp"]) * mult))
+        food_gain = int(round(int(dungeon["reward_food"]) * mult))
+        # 素材ドロップ（確定1〜2個）
+        mat_qty = 2 if battle_time or random.random() < 0.35 else 1
+        dropped_items.append((str(dungeon["material"]), mat_qty))
+        # 育成アイテムドロップ（45%確率）
+        if random.random() < (0.60 if battle_time else 0.45):
+            dropped_items.append((random.choice(["premium_food", "energy_drink"]), 1))
+        # 限定装備ドロップ
+        eq_chance = float(dungeon["equip_chance"]) * (1.35 if battle_time else 1.0)
+        if random.random() < eq_chance:
+            dropped_items.append((str(dungeon["equip"]), 1))
+    else:
+        xp_gain = 1 if waves_cleared >= 1 else 0
+        food_gain = 1 if waves_cleared >= 2 else 0
+        if waves_cleared >= 1 and random.random() < 0.5:
+            dropped_items.append((str(dungeon["material"]), 1))
+
+    return DungeonResult(
+        tier_key=tier_key,
+        dungeon_name=str(dungeon["name"]),
+        cleared=cleared,
+        waves_cleared=waves_cleared,
+        total_waves=len(encounters),
+        remaining_hp=hp,
+        max_hp=stats.max_hp,
+        boss_name=str(dungeon["boss"][0]),
+        xp_gain=xp_gain,
+        food_gain=food_gain,
+        dropped_items=dropped_items,
+        logs=logs,
+    )
+
+
+@dataclass(frozen=True)
+class ScoutResult:
+    found_species: str | None
+    bonus_item: str | None
+    bonus_food: int
+    message: str
+
+
+def roll_scout(*, battle_time: bool = False) -> ScoutResult:
+    """スカウト探索の結果を抽選する。運とタイミングで特別なりすモンに出会える！"""
+    special_chance = 0.35 if battle_time else 0.22
+    if random.random() < special_chance:
+        sp = random.choice(list(SPECIAL_SPECIES.keys()))
+        info = SPECIAL_SPECIES[sp]
+        return ScoutResult(
+            found_species=sp,
+            bonus_item=None,
+            bonus_food=0,
+            message=(
+                f"✨ 奇跡の出会い！ 特別な **りすモン** {info['emoji']} **{info['name']}** が現れました！\n"
+                f"*{info['flavor']}*\n"
+                "下のボタンからスカウトして仲間に迎えられます（現在のレベル・成長はそのまま引き継がれます）。"
+            ),
+        )
+
+    item = random.choice(["premium_food", "energy_drink", "forest_crystal", "star_shard"])
+    item_info = ITEMS[item]
+    return ScoutResult(
+        found_species=None,
+        bonus_item=item,
+        bonus_food=1,
+        message=(
+            "🔍 森の奥を探索しましたが、特別な りすモン には出会えませんでした…\n"
+            f"代わりに エサ **+1** と {item_info['emoji']} **{item_info['name']}** を見つけました！"
+        ),
+    )
+
+
+@dataclass
+class RaidSession:
+    guild_id: int
+    channel_id: int
+    tier_key: str
+    boss_name: str
+    subtitle: str
+    max_hp: int
+    current_hp: int
+    defense: int
+    color: int
+    started_at: float
+    ends_at: float
+    reward_food: int
+    reward_xp: int
+    mvp_food: int
+    mvp_xp: int
+    drop_item: str | None = None
+    damages: dict[int, int] = field(default_factory=dict)
+    pet_names: dict[int, str] = field(default_factory=dict)
+    last_attack: dict[int, float] = field(default_factory=dict)
+    last_skill: dict[int, float] = field(default_factory=dict)
+    last_cheer: dict[int, float] = field(default_factory=dict)
+    buff_next: bool = False
+    logs: list[str] = field(default_factory=list)
+    finished: bool = False
+    victory: bool = False
+
+    @classmethod
+    def create(cls, guild_id: int, channel_id: int, tier_key: str) -> "RaidSession":
+        spec = RAID_TIERS[tier_key]
+        now = time.time()
+        return cls(
+            guild_id=guild_id,
+            channel_id=channel_id,
+            tier_key=tier_key,
+            boss_name=str(spec["name"]),
+            subtitle=str(spec["subtitle"]),
+            max_hp=int(spec["max_hp"]),
+            current_hp=int(spec["max_hp"]),
+            defense=int(spec["defense"]),
+            color=int(spec["color"]),
+            started_at=now,
+            ends_at=now + int(spec["duration_sec"]),
+            reward_food=int(spec["reward_food"]),
+            reward_xp=int(spec["reward_xp"]),
+            mvp_food=int(spec["mvp_food"]),
+            mvp_xp=int(spec["mvp_xp"]),
+            drop_item=spec.get("drop_item"),
+        )
+
+    def perform_action(
+        self,
+        pet: Pet,
+        action: str,
+        *,
+        equipped_key: str | None = None,
+        now: float | None = None,
+    ) -> tuple[bool, str]:
+        """レイドボスへの行動を処理し、(成功, 結果メッセージ) を返す。"""
+        now = time.time() if now is None else now
+        if self.finished:
+            return False, "このレイドはすでに終了しています。"
+        if now >= self.ends_at:
+            self.finished = True
+            self.victory = False
+            return False, "時間切れでレイドボスは逃げてしまいました…"
+
+        uid = pet.user_id
+        stats = compute_combat_stats(pet, equipped_key)
+
+        if action == "attack":
+            left = 8.0 - (now - self.last_attack.get(uid, 0.0))
+            if left > 0:
+                return False, f"次の通常攻撃まであと **{int(left + 0.99)}秒** 待ってください。"
+            self.last_attack[uid] = now
+            mult = 1.0
+        elif action == "skill":
+            left = 25.0 - (now - self.last_skill.get(uid, 0.0))
+            if left > 0:
+                return False, f"次の必殺技まであと **{int(left + 0.99)}秒** 待ってください。"
+            self.last_skill[uid] = now
+            mult = 2.0
+        else:
+            left = 20.0 - (now - self.last_cheer.get(uid, 0.0))
+            if left > 0:
+                return False, f"次の応援まであと **{int(left + 0.99)}秒** 待ってください。"
+            self.last_cheer[uid] = now
+            mult = 0.65
+
+        boost_tag = ""
+        if self.buff_next and action in ("attack", "skill"):
+            mult *= 1.35
+            self.buff_next = False
+            boost_tag = "（応援強化！）"
+
+        dmg, is_crit = _calc_damage(stats.atk, self.defense, stats.crit_rate, multiplier=mult)
+        dealt = min(self.current_hp, dmg)
+        self.current_hp = max(0, self.current_hp - dealt)
+        self.damages[uid] = self.damages.get(uid, 0) + dealt
+        self.pet_names[uid] = f"{pet.species_info['emoji']} {pet.name}"
+
+        crit_tag = " 💥**会心！**" if is_crit else ""
+        if action == "skill":
+            entry = (
+                f"{stats.skill_emoji} **{pet.name}** の『{stats.skill_name}』！"
+                f" **{dealt:,}** ダメージ{crit_tag}{boost_tag}"
+            )
+        elif action == "cheer":
+            self.buff_next = True
+            entry = (
+                f"🛡️ **{pet.name}** の応援！ **{dealt:,}** ダメージ＆次の仲間の攻撃を強化！"
+            )
+        else:
+            entry = f"⚔️ **{pet.name}** の攻撃！ **{dealt:,}** ダメージ{crit_tag}{boost_tag}"
+
+        self.logs.append(entry)
+        self.logs = self.logs[-6:]
+
+        if self.current_hp <= 0:
+            self.finished = True
+            self.victory = True
+
+        return True, entry
+
+    def top_contributors(self, limit: int = 5) -> list[tuple[int, int]]:
+        return sorted(self.damages.items(), key=lambda x: (-x[1], x[0]))[:limit]

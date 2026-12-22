@@ -167,9 +167,197 @@ def render_pet_image(species: str, level: int) -> bytes:
     canvas = _night_background(width, height, moon=False)
     canvas.paste(sprite, (pad, pad), sprite)
     draw = ImageDraw.Draw(canvas)
-    form = FORM_NAMES[key][stage - 1]
+    forms = FORM_NAMES.get(species) or FORM_NAMES[key]
+    form = forms[stage - 1]
     font = _font(FONT_JP_BOLD, 18)
     draw.text((width // 2, height - 16), f"Lv.{pet_level} {form}", font=font, fill=(255, 236, 196, 255), anchor="mm")
     output = io.BytesIO()
     canvas.save(output, format="PNG", compress_level=3)
     return output.getvalue()
+
+
+def render_pet_gif(species: str, level: int) -> bytes:
+    """ペットがぷにっと跳ねて左右に揺れる、生き生きとしたアニメーションGIFを生成する（専用GIFがあれば優先使用）。"""
+    pet_level = max(1, int(level))
+    stage = evolution_stage(pet_level)
+    for custom in (
+        ASSET_DIR / f"{species}_lv{stage}.gif",
+        ASSET_DIR / f"{species}.gif",
+    ):
+        if custom.exists():
+            return custom.read_bytes()
+
+    ensure_sprite_files()
+    key = species if species in SPECIES_KEYS else "dog"
+    size = STAGE_PX[stage]
+    base_sprite = _fit_sprite(key, pet_level, size)
+    pad_x = 34
+    pad_top = 36
+    pad_bottom = 42
+    width = size + pad_x * 2
+    height = size + pad_top + pad_bottom
+    base_bg = _night_background(width, height, moon=False)
+    forms = FORM_NAMES.get(species) or FORM_NAMES[key]
+    form = forms[stage - 1]
+    font = _font(FONT_JP_BOLD, 18)
+
+    # 12フレーム: (dx, dy, scale_x, scale_y, angle_deg)
+    # 溜め(ぷにっ) → 左へぴょん → 着地(ぷにっ) → 溜め → 右へぴょん → 着地(ぷにっ)
+    motion: tuple[tuple[int, int, float, float, float], ...] = (
+        (0, 3, 1.07, 0.91, 0.0),
+        (-3, -10, 0.94, 1.07, 5.0),
+        (-6, -22, 0.96, 1.04, 7.0),
+        (-5, -18, 0.98, 1.02, 4.0),
+        (-2, -6, 1.01, 0.98, 1.0),
+        (0, 4, 1.09, 0.89, 0.0),
+        (0, 3, 1.07, 0.91, 0.0),
+        (3, -10, 0.94, 1.07, -5.0),
+        (6, -22, 0.96, 1.04, -7.0),
+        (5, -18, 0.98, 1.02, -4.0),
+        (2, -6, 1.01, 0.98, -1.0),
+        (0, 4, 1.09, 0.89, 0.0),
+    )
+
+    sparkle_spots = (
+        (pad_x - 8, pad_top + 14),
+        (width - pad_x + 8, pad_top + 20),
+        (pad_x - 10, pad_top + size - 36),
+        (width - pad_x + 10, pad_top + size - 28),
+    )
+
+    ground_y = pad_top + size
+    cx_base = width // 2
+
+    frames: list[Image.Image] = []
+    for idx, (dx, dy, sx, sy, angle) in enumerate(motion):
+        frame = base_bg.copy()
+        draw = ImageDraw.Draw(frame)
+
+        # 足元の影（高く跳ぶほど小さく薄くなる）
+        lift = max(0, -dy)
+        shadow_w = max(32, int(size * (0.56 - lift * 0.011)))
+        shadow_h = max(8, int(shadow_w * 0.22))
+        scx = cx_base + dx
+        scy = ground_y - 2
+        draw.ellipse(
+            (scx - shadow_w // 2, scy - shadow_h // 2, scx + shadow_w // 2, scy + shadow_h // 2),
+            fill=(5, 10, 26, 155),
+        )
+
+        # スクワッシュ＆ストレッチ＋回転
+        new_w = max(16, int(round(size * sx)))
+        new_h = max(16, int(round(size * sy)))
+        morphed = base_sprite.resize((new_w, new_h), Image.Resampling.NEAREST)
+        if angle != 0.0:
+            morphed = morphed.rotate(angle, resample=Image.Resampling.NEAREST, expand=True)
+
+        paste_x = cx_base + dx - morphed.width // 2
+        paste_y = ground_y - morphed.height + dy
+        frame.paste(morphed, (paste_x, paste_y), morphed)
+
+        # きらめき星＆上昇エフェクト
+        for s_idx, (sp_x, sp_y) in enumerate(sparkle_spots):
+            phase = (idx + s_idx * 3) % len(motion)
+            r = 5 if phase in (2, 3, 8, 9) else 2
+            float_y = sp_y - (phase % 4) * 3
+            color = (255, 236, 140, 245) if s_idx % 2 == 0 else (160, 236, 255, 225)
+            draw.line((sp_x - r, float_y, sp_x + r, float_y), fill=color, width=2)
+            draw.line((sp_x, float_y - r, sp_x, float_y + r), fill=color, width=2)
+
+        draw.text(
+            (cx_base, height - 18),
+            f"Lv.{pet_level} {form}",
+            font=font,
+            fill=(255, 236, 196, 255),
+            anchor="mm",
+        )
+        frames.append(frame.convert("P", palette=Image.Palette.ADAPTIVE, colors=128))
+
+    out = io.BytesIO()
+    frames[0].save(
+        out,
+        format="GIF",
+        save_all=True,
+        append_images=frames[1:],
+        duration=100,
+        loop=0,
+        optimize=True,
+    )
+    return out.getvalue()
+
+
+def render_final_evolution_card(
+    owner_name: str,
+    pet_name: str,
+    species: str,
+    level: int,
+    avatar_bytes: bytes | None = None,
+) -> bytes:
+    """最終進化達成時の記念イラストカード（プレイヤー × 最終進化りすモン）を生成する。"""
+    ensure_sprite_files()
+    width, height = 900, 500
+    canvas = _night_background(width, height, moon=True)
+    draw = ImageDraw.Draw(canvas)
+
+    # ゴールドの二重額縁
+    gold = (243, 212, 138, 255)
+    draw.rounded_rectangle((12, 12, width - 13, height - 13), radius=24, outline=gold, width=4)
+    draw.rounded_rectangle((22, 22, width - 23, height - 23), radius=18, outline=(212, 175, 55, 160), width=2)
+
+    title_font = _font(FONT_JP_BOLD, 34)
+    sub_font = _font(FONT_JP_BOLD, 24)
+    small_font = _font(FONT_JP, 18)
+
+    draw.text(
+        (width // 2, 58),
+        "★ 最終進化 達成記念 ★",
+        font=title_font,
+        fill=gold,
+        anchor="mm",
+    )
+
+    # 左側：プレイヤーアイコン
+    av_size = 180
+    av_cx, av_cy = 235, 245
+    draw.ellipse(
+        (av_cx - av_size // 2 - 8, av_cy - av_size // 2 - 8, av_cx + av_size // 2 + 8, av_cy + av_size // 2 + 8),
+        outline=gold,
+        width=5,
+    )
+    face = Image.new("RGBA", (av_size, av_size), (28, 48, 86, 255))
+    if avatar_bytes:
+        try:
+            with Image.open(io.BytesIO(avatar_bytes)) as raw:
+                face = raw.convert("RGBA").resize((av_size, av_size), Image.Resampling.LANCZOS)
+        except OSError:
+            pass
+    mask = Image.new("L", (av_size, av_size), 0)
+    ImageDraw.Draw(mask).ellipse((0, 0, av_size - 1, av_size - 1), fill=255)
+    face.putalpha(mask)
+    canvas.paste(face, (av_cx - av_size // 2, av_cy - av_size // 2), face)
+    draw.text((av_cx, 372), owner_name[:18], font=sub_font, fill=(246, 252, 248, 255), anchor="mm")
+
+    # 中央：× マーク
+    draw.text((width // 2, 245), "×", font=_font(FONT_JP_BOLD, 48), fill=gold, anchor="mm")
+
+    # 右側：最終進化りすモン
+    key = species if species in SPECIES_KEYS else "dog"
+    pet_box = 220
+    pet_cx, pet_cy = 665, 238
+    sprite = _fit_sprite(key, max(50, level), pet_box)
+    canvas.paste(sprite, (pet_cx - pet_box // 2, pet_cy - pet_box // 2), sprite)
+    forms = FORM_NAMES.get(species) or FORM_NAMES[key]
+    form = forms[2]
+    draw.text((pet_cx, 372), f"{pet_name}（{form}）", font=sub_font, fill=(255, 236, 196, 255), anchor="mm")
+
+    draw.text(
+        (width // 2, 444),
+        f"Lv.{level} 到達おめでとう！ これからも一緒に冒険しよう — りすモン",
+        font=small_font,
+        fill=(206, 224, 242, 255),
+        anchor="mm",
+    )
+
+    out = io.BytesIO()
+    canvas.convert("RGB").save(out, format="PNG", compress_level=3)
+    return out.getvalue()
