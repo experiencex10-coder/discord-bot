@@ -102,9 +102,8 @@ def pet_status_embed(owner: discord.abc.User, pet: Pet) -> discord.Embed:
 
 
 def pet_file(pet: Pet) -> discord.File:
-    stage = growth_stage(pet.level)
     species = pet.species if pet.species in SPECIES else "dog"
-    image = render_pet_image(species, stage)
+    image = render_pet_image(species, pet.level)
     return discord.File(io.BytesIO(image), filename="pet.png")
 
 
@@ -314,6 +313,7 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         *,
         edit: bool = False,
         status: bool = False,
+        ephemeral: bool = False,
     ) -> None:
         embed = pet_status_embed(member, pet) if status else pet_embed(member, pet)
         view = pet_action_view(member.id) if member.id == interaction.user.id else None
@@ -331,6 +331,7 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             embed=embed,
             view=view,
             file=file,
+            ephemeral=ephemeral,
         )
 
     async def handle_button(self, interaction: discord.Interaction, owner_id: int, action: str) -> None:
@@ -399,6 +400,7 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             result.pet,
             result.message,
             edit=from_button,
+            ephemeral=True,
         )
 
     async def show_species_buttons(self, interaction: discord.Interaction, owner_id: int) -> None:
@@ -445,6 +447,7 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             member,
             pet,
             f"{info['emoji']} **{pet.name}**（{info['name']}の赤ちゃん）を迎えました。エサは5個あります。",
+            ephemeral=True,
         )
 
     async def finish_rename(self, interaction: discord.Interaction, name: str) -> None:
@@ -460,7 +463,13 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
                 ephemeral=True,
             )
             return
-        await self._send_pet(interaction, member, pet, f"名前を **{pet.name}** に決めました。")
+        await self._send_pet(
+            interaction,
+            member,
+            pet,
+            f"名前を **{pet.name}** に決めました。",
+            ephemeral=True,
+        )
 
     async def finish_release(self, interaction: discord.Interaction, *, confirmed: bool) -> None:
         ctx = self._require_guild_member(interaction)
@@ -497,7 +506,7 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
                 ephemeral=True,
             )
             return
-        await self._send_pet(interaction, member, pet, "ボタンでお世話できます。")
+        await self._send_pet(interaction, member, pet, "ボタンでお世話できます。", ephemeral=True)
 
     @app_commands.command(name="status", description="ペットの様子を見ます")
     @app_commands.describe(member="表示するメンバー（省略時は自分）")
@@ -526,7 +535,13 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
                     ephemeral=True,
                 )
             return
-        await self._send_pet(interaction, target, pet, status=True)
+        await self._send_pet(
+            interaction,
+            target,
+            pet,
+            status=True,
+            ephemeral=target.id == interaction.user.id,
+        )
 
     @app_commands.command(name="adopt", description="ペットを迎えます")
     @app_commands.describe(species="迎えるペットの種類", name="ペットの名前（16文字まで）")

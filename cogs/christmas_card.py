@@ -83,8 +83,9 @@ class ChristmasCardCog(commands.Cog):
 
         sender = interaction.user
         try:
-            avatar_bytes = await sender.display_avatar.replace(size=128, format="png").read()
+            avatar_bytes = await sender.display_avatar.replace(size=256, format="png").read()
         except discord.HTTPException:
+            logger.warning("クリスマスカード用のアイコン取得に失敗しました: user=%s", sender.id)
             avatar_bytes = None
 
         try:
