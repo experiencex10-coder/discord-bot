@@ -9,7 +9,12 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from utils.config import get_pair_role_id, save_pair_role
+from utils.config import (
+    get_pair_log_channel_id,
+    get_pair_role_id,
+    save_pair_log_channel,
+    save_pair_role,
+)
 from utils.interactions import defer_safely, reply_safely
 from utils.pairs import (
     clear_pair,
@@ -170,6 +175,25 @@ class PairCog(commands.Cog):
         except discord.HTTPException:
             return False
 
+    async def _notify_log(self, guild: discord.Guild, embed: discord.Embed) -> None:
+        channel_id = get_pair_log_channel_id(guild.id)
+        if channel_id is None:
+            return
+        channel = guild.get_channel(channel_id)
+        if channel is None:
+            try:
+                fetched = await guild.fetch_channel(channel_id)
+            except discord.HTTPException:
+                logger.warning("ペア通知チャンネルを取得できませんでした: %s", channel_id)
+                return
+            channel = fetched
+        if not isinstance(channel, discord.TextChannel):
+            return
+        try:
+            await channel.send(embed=embed)
+        except discord.HTTPException:
+            logger.warning("ペア通知を送れませんでした: channel=%s", channel_id)
+
     async def _set_pair_role(self, member: discord.Member, role: discord.Role, *, add: bool) -> bool:
         try:
             if add:
@@ -217,6 +241,33 @@ class PairCog(commands.Cog):
         embed.add_field(name="成立時のロール", value=role.mention, inline=False)
         await interaction.response.send_message("ペアのボタンを設置しました。", ephemeral=True)
         await interaction.channel.send(embed=embed, view=pair_panel_view())
+
+    @app_commands.command(name="pair_log_set", description="ペアの申請と許可通知を送るテキストチャンネルを設定します")
+    @app_commands.describe(channel="申請通知と許可通知を送るテキストチャンネル")
+    @app_commands.default_permissions(manage_guild=True)
+    @app_commands.guild_only()
+    async def pair_log_set(
+        self,
+        interaction: discord.Interaction,
+        channel: discord.TextChannel,
+    ) -> None:
+        assert interaction.guild is not None
+        save_pair_log_channel(interaction.guild.id, channel.id)
+        await interaction.response.send_message(
+            f"ペアの申請と許可通知を {channel.mention} に送るようにしました。",
+            ephemeral=True,
+        )
+
+    @app_commands.command(name="pair_log_off", description="ペアの申請と許可通知をオフにします")
+    @app_commands.default_permissions(manage_guild=True)
+    @app_commands.guild_only()
+    async def pair_log_off(self, interaction: discord.Interaction) -> None:
+        assert interaction.guild is not None
+        save_pair_log_channel(interaction.guild.id, None)
+        await interaction.response.send_message(
+            "ペアの申請と許可通知をオフにしました。",
+            ephemeral=True,
+        )
 
     async def open_user_select(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None or not isinstance(interaction.user, discord.Member):
@@ -288,6 +339,14 @@ class PairCog(commands.Cog):
             embed=embed,
             view=pair_decision_view(interaction.guild.id, request_id),
         )
+        log = discord.Embed(
+            title="ペア申請",
+            description=f"{interaction.user.mention} さんが {member.mention} さんにペア申請しました。",
+            color=0xE89AB5,
+        )
+        log.add_field(name="申請者", value=interaction.user.mention, inline=True)
+        log.add_field(name="相手", value=member.mention, inline=True)
+        await self._notify_log(interaction.guild, log)
         if not sent:
             set_request_status(interaction.guild.id, request_id, "failed")
             text = (
@@ -382,6 +441,13 @@ class PairCog(commands.Cog):
             requester.id,
             f"{target.display_name} さんがペア申請を許可しました。ペアが成立しました。",
         )
+        log = discord.Embed(
+            title="ペア成立",
+            description=f"{target.mention} さんがペア申請を許可しました。",
+            color=0x7DCEA0,
+        )
+        log.add_field(name="ペア", value=f"{requester.mention} と {target.mention}", inline=False)
+        await self._notify_log(guild, log)
 
     async def dissolve(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None or not isinstance(interaction.user, discord.Member):

@@ -347,6 +347,18 @@ def get_pair_role_id(guild_id: int) -> int | None:
         return None
 
 
+def save_pair_log_channel(guild_id: int, channel_id: int | None) -> None:
+    update_guild_config(guild_id, {"pair_log_channel_id": int(channel_id) if channel_id else None})
+
+
+def get_pair_log_channel_id(guild_id: int) -> int | None:
+    raw = get_guild_config(guild_id).get("pair_log_channel_id")
+    try:
+        return int(raw) if raw else None
+    except (TypeError, ValueError):
+        return None
+
+
 def clear_vc_profile_channels(guild_id: int) -> None:
     data = _load_all()
     key = str(guild_id)
