@@ -39,6 +39,14 @@ from utils.pets import PetStore
 
 logger = logging.getLogger("discord_bot")
 
+
+def homepage_url() -> str:
+    raw = os.getenv("HOMEPAGE_URL", "").strip()
+    if raw:
+        return raw.rstrip("/")
+    port = os.getenv("HOMEPAGE_PORT", "8080").strip() or "8080"
+    return f"http://127.0.0.1:{port}"
+
 PANEL_ACTIONS = (
     ("home", "マイルーム", discord.ButtonStyle.primary),
     ("shop", "家具ショップ", discord.ButtonStyle.success),
@@ -68,15 +76,13 @@ def panel_view() -> discord.ui.View:
     view = discord.ui.View(timeout=None)
     for action, _label, _style in PANEL_ACTIONS:
         view.add_item(MyRoomPanelButton(action))
-    homepage = os.getenv("HOMEPAGE_URL", "").strip()
-    if homepage:
-        view.add_item(
-            discord.ui.Button(
-                label="ホームページ",
-                style=discord.ButtonStyle.link,
-                url=homepage,
-            )
+    view.add_item(
+        discord.ui.Button(
+            label="ホームページ",
+            style=discord.ButtonStyle.link,
+            url=homepage_url(),
         )
+    )
     return view
 
 
@@ -1050,10 +1056,7 @@ class MyRoomCog(commands.GroupCog, group_name="myroom", group_description="マ�
     @app_commands.command(name="site", description="マイルームのホームページを開きます")
     @app_commands.guild_only()
     async def site(self, interaction: discord.Interaction) -> None:
-        homepage = os.getenv("HOMEPAGE_URL", "").strip()
-        if not homepage:
-            await interaction.response.send_message("ホームページのURLがまだ設定されていません。", ephemeral=True)
-            return
+        homepage = homepage_url()
         view = discord.ui.View()
         view.add_item(discord.ui.Button(label="ホームページを開く", style=discord.ButtonStyle.link, url=homepage))
         await interaction.response.send_message("ホームページでもマイルームを使えます。", view=view, ephemeral=True)

@@ -156,6 +156,7 @@ Copy-Item .env.example .env
 ```env
 DISCORD_TOKEN=ここにコピーしたトークンを貼り付け
 GUILD_ID=
+HOMEPAGE_URL=http://127.0.0.1:8080
 ```
 
 > **ヒント**: 特定のサーバーですぐにスラッシュコマンドを反映したい場合は、Discord の開発者モードをオンにしてサーバーを右クリック →「サーバーIDをコピー」し、`GUILD_ID=` に貼り付けてください。
