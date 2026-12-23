@@ -1966,15 +1966,11 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             return
 
         session.resolve_turn()
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.defer()
         if session.finished:
             await self._finish_interactive_pvp(interaction, view)
         elif interaction.message is not None:
             await interaction.message.edit(embed=_interactive_pvp_embed(session), view=view)
-        try:
-            await interaction.delete_original_response()
-        except discord.HTTPException:
-            pass
 
     async def handle_interactive_pvp_surrender(
         self,
@@ -1992,12 +1988,8 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         session.finished = True
         session.winner_id = session.opponent.user_id if fighter.user_id == session.challenger.user_id else session.challenger.user_id
         session.last_logs = [f"🏳️ {fighter.owner_name}（{fighter.pet.name}）が降参しました！"]
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.defer()
         await self._finish_interactive_pvp(interaction, view)
-        try:
-            await interaction.delete_original_response()
-        except discord.HTTPException:
-            pass
 
     @app_commands.command(name="battle", description="他ユーザーのペットとバトルします")
     @app_commands.describe(opponent="対戦を申し込む相手")
@@ -2941,8 +2933,13 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
     ) -> None:
         if session.phase != "active":
             return
+        is_from_ephemeral_menu = (
+            interaction.message is not None
+            and session.message_id is not None
+            and interaction.message.id != session.message_id
+        )
         if not interaction.response.is_done():
-            await interaction.response.defer(ephemeral=True)
+            await interaction.response.defer()
 
         outcome: TurnOutcome = session.resolve_turn()
         filename = "rpg_turn.gif"
@@ -2984,11 +2981,21 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
                 )
             except discord.HTTPException:
                 logger.warning("RPGバトル画面の更新に失敗しました", exc_info=True)
+        elif not is_from_ephemeral_menu:
+            try:
+                await interaction.edit_original_response(
+                    embed=embed,
+                    attachments=[discord.File(io.BytesIO(media_bytes), filename=filename)],
+                    view=view,
+                )
+            except discord.HTTPException:
+                logger.warning("RPGバトル画面の更新に失敗しました", exc_info=True)
 
-        try:
-            await interaction.delete_original_response()
-        except discord.HTTPException:
-            pass
+        if is_from_ephemeral_menu:
+            try:
+                await interaction.edit_original_response(content="✅ コマンドを実行しました！", view=None)
+            except discord.HTTPException:
+                pass
 
     async def handle_rpg_flee(
         self,
