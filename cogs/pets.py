@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
 import re
@@ -1077,7 +1078,7 @@ class RpgBattleView(discord.ui.View):
         if session.mode == "coop":
             btn = discord.ui.Button(
                 label="ターン進行（未入力は自動行動）",
-                emoji="▶",
+                emoji="⏩",
                 style=discord.ButtonStyle.success,
                 row=1,
             )
@@ -2787,9 +2788,10 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             f"{pm.pet_name}（{pm.job_name} / Lv.{pm.level}）が パーティに くわわった！",
             f"現在 {len(session.party)}/4人 参加中！ リーダーの開始を待っています……",
         )
-        png = render_rpg_battle_png(session)
+        await interaction.response.defer()
+        png = await asyncio.to_thread(render_rpg_battle_png, session)
         embed = _rpg_battle_embed(session, filename="rpg_battle.png")
-        await interaction.response.edit_message(
+        await interaction.edit_original_response(
             embed=embed,
             attachments=[discord.File(io.BytesIO(png), filename="rpg_battle.png")],
             view=RpgCoopLobbyView(self, session),
@@ -2821,9 +2823,10 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             f"{rebuilt.pet_name} は 職業を『{rebuilt.job_name}』に 変更した！",
             f"現在 {len(session.party)}/4人 参加中！ リーダーの開始を待っています……",
         )
-        png = render_rpg_battle_png(session)
+        await interaction.response.defer()
+        png = await asyncio.to_thread(render_rpg_battle_png, session)
         embed = _rpg_battle_embed(session, filename="rpg_battle.png")
-        await interaction.response.edit_message(
+        await interaction.edit_original_response(
             embed=embed,
             attachments=[discord.File(io.BytesIO(png), filename="rpg_battle.png")],
             view=RpgCoopLobbyView(self, session),
@@ -2844,9 +2847,10 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         session.turn = 1
         intro = session.boss_info["intro"]
         session.last_messages = (str(intro[0]), str(intro[1]))  # type: ignore[index]
-        png = render_rpg_battle_png(session)
+        await interaction.response.defer()
+        png = await asyncio.to_thread(render_rpg_battle_png, session)
         embed = _rpg_battle_embed(session, filename="rpg_battle.png")
-        await interaction.response.edit_message(
+        await interaction.edit_original_response(
             embed=embed,
             attachments=[discord.File(io.BytesIO(png), filename="rpg_battle.png")],
             view=RpgBattleView(self, session),
@@ -2891,7 +2895,7 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             )
         msg = await self._fetch_rpg_message(session)
         if msg is not None:
-            png = render_rpg_battle_png(session)
+            png = await asyncio.to_thread(render_rpg_battle_png, session)
             try:
                 await msg.edit(
                     embed=_rpg_battle_embed(session, filename="rpg_battle.png"),
@@ -2914,7 +2918,10 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         outcome: TurnOutcome = session.resolve_turn()
         use_gif = outcome.total_player_dmg > 0
         filename = "rpg_turn.gif" if use_gif else "rpg_battle.png"
-        media_bytes = render_rpg_turn_gif(session, outcome) if use_gif else render_rpg_battle_png(session)
+        media_bytes = await asyncio.to_thread(
+            render_rpg_turn_gif if use_gif else render_rpg_battle_png,
+            *( (session, outcome) if use_gif else (session,) ),
+        )
 
         view: discord.ui.View | None = RpgBattleView(self, session) if session.phase == "active" else None
         footer: str | None = None
@@ -2960,9 +2967,10 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         session.selected_cmd = 4
         session.last_messages = ("パーティは すばやく にげだした！", "また 体制を整えて 挑戦しよう！")
         self._active_rpg_battles.pop(session.channel_id, None)
-        png = render_rpg_battle_png(session)
+        await interaction.response.defer()
+        png = await asyncio.to_thread(render_rpg_battle_png, session)
         embed = _rpg_battle_embed(session, filename="rpg_battle.png", footer_note="🏃 バトルから撤退しました")
-        await interaction.response.edit_message(
+        await interaction.edit_original_response(
             embed=embed,
             attachments=[discord.File(io.BytesIO(png), filename="rpg_battle.png")],
             view=None,
@@ -3014,15 +3022,20 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         )
         self._active_rpg_battles[ch_id] = session
         await interaction.response.defer()
-        png = render_rpg_battle_png(session)
-        embed = _rpg_battle_embed(session, filename="rpg_battle.png")
-        sent = await interaction.followup.send(
-            embed=embed,
-            file=discord.File(io.BytesIO(png), filename="rpg_battle.png"),
-            view=RpgBattleView(self, session),
-            wait=True,
-        )
-        session.message_id = sent.id
+        try:
+            png = await asyncio.to_thread(render_rpg_battle_png, session)
+            embed = _rpg_battle_embed(session, filename="rpg_battle.png")
+            sent = await interaction.followup.send(
+                embed=embed,
+                file=discord.File(io.BytesIO(png), filename="rpg_battle.png"),
+                view=RpgBattleView(self, session),
+                wait=True,
+            )
+            session.message_id = sent.id
+        except Exception as e:
+            self._active_rpg_battles.pop(ch_id, None)
+            logger.exception("ソロRPGバトルの起動に失敗しました")
+            await interaction.followup.send(f"⚠️ ソロRPGバトルの起動に失敗しました: `{type(e).__name__}: {e}`", ephemeral=True)
 
     @app_commands.command(name="rpg_coop", description="最大4人で協力するRPGコマンドバトルを募集します")
     @app_commands.describe(boss="挑戦するボス（省略時はラスボス）", job="自分の職業（省略時は種族の標準職）")
@@ -3072,15 +3085,20 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         )
         self._active_rpg_battles[ch_id] = session
         await interaction.response.defer()
-        png = render_rpg_battle_png(session)
-        embed = _rpg_battle_embed(session, filename="rpg_battle.png")
-        sent = await interaction.followup.send(
-            embed=embed,
-            file=discord.File(io.BytesIO(png), filename="rpg_battle.png"),
-            view=RpgCoopLobbyView(self, session),
-            wait=True,
-        )
-        session.message_id = sent.id
+        try:
+            png = await asyncio.to_thread(render_rpg_battle_png, session)
+            embed = _rpg_battle_embed(session, filename="rpg_battle.png")
+            sent = await interaction.followup.send(
+                embed=embed,
+                file=discord.File(io.BytesIO(png), filename="rpg_battle.png"),
+                view=RpgCoopLobbyView(self, session),
+                wait=True,
+            )
+            session.message_id = sent.id
+        except Exception as e:
+            self._active_rpg_battles.pop(ch_id, None)
+            logger.exception("協力マルチRPGバトルの起動に失敗しました")
+            await interaction.followup.send(f"⚠️ 協力マルチRPGバトルの起動に失敗しました: `{type(e).__name__}: {e}`", ephemeral=True)
 
     @tasks.loop(seconds=60)
     async def event_schedule_loop(self) -> None:

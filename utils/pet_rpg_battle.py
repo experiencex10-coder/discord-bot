@@ -692,10 +692,10 @@ def _render_frame(
 
 
 def render_rpg_battle_png(session: RpgBattleSession) -> bytes:
-    """現在のRPGバトル画面をPNGバイト列で返す。"""
-    img = _render_frame(session).resize((960, 540), Image.Resampling.LANCZOS).convert("RGB")
+    """現在のRPGバトル画面をPNGバイト列で返す（高速圧縮）。"""
+    img = _render_frame(session).resize((960, 540), Image.Resampling.BILINEAR).convert("RGB")
     buf = io.BytesIO()
-    img.save(buf, format="PNG", optimize=True)
+    img.save(buf, format="PNG", compress_level=1)
     return buf.getvalue()
 
 
@@ -721,7 +721,7 @@ def render_rpg_turn_gif(session: RpgBattleSession, outcome: TurnOutcome) -> byte
             attacker_idx=outcome.top_attacker_idx if 1 <= i <= 3 else None,
             messages_override=outcome.messages,
         )
-        fr_small = fr.resize((854, 480), Image.Resampling.LANCZOS).convert("P", palette=Image.Palette.ADAPTIVE, colors=256)
+        fr_small = fr.resize((854, 480), Image.Resampling.BILINEAR).convert("P", palette=Image.Palette.ADAPTIVE, colors=128)
         frames.append(fr_small)
 
     buf = io.BytesIO()
@@ -732,6 +732,5 @@ def render_rpg_turn_gif(session: RpgBattleSession, outcome: TurnOutcome) -> byte
         append_images=frames[1:],
         duration=[180, 120, 120, 140, 260, 650],
         loop=0,
-        optimize=True,
     )
     return buf.getvalue()
