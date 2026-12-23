@@ -2929,6 +2929,15 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
                     view=None,
                 )
                 return
+            if item_key == "mc_golden_apple":
+                updated, old_lv, new_lv = self.store.apply_adventure_result(
+                    guild.id, member.id, xp_gain=5, hunger_cost=-100, energy_cost=-100
+                )
+                msg = f"🍎 **金のリンゴ** をあげました！ 成長+5 / まんぷく＆げんき全回復！{_level_up_note(updated, old_lv, new_lv)}"
+                await interaction.response.edit_message(content=msg, embed=None, view=None)
+                fallback = interaction.channel if isinstance(interaction.channel, discord.abc.Messageable) else None
+                await self._maybe_celebrate_final_evolution(guild, member, updated, old_lv, new_lv, fallback)
+                return
 
     @app_commands.command(name="bag", description="所持している素材・育成アイテム・限定装備を確認・使用・装備します")
     @app_commands.guild_only()

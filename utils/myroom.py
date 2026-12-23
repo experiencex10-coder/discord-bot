@@ -521,6 +521,25 @@ class RoomStore:
         updated = self.get_room(guild_id, user_id)
         return updated if updated is not None else room
 
+    def add_coins(self, guild_id: int, user_id: int, amount: int, default_name: str = "マイルーム") -> int:
+        """マイクラ等の他機能からマイルームの所持コインを直接加算する。"""
+        gain = max(0, int(amount))
+        room = self.ensure_room(guild_id, user_id, default_name)
+        if gain <= 0:
+            return room.coins
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT coins FROM rooms WHERE guild_id = ? AND user_id = ?",
+                (guild_id, user_id),
+            ).fetchone()
+            new_coins = (int(row[0]) if row else room.coins) + gain
+            self._conn.execute(
+                "UPDATE rooms SET coins = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                (new_coins, time.time(), guild_id, user_id),
+            )
+            self._conn.commit()
+        return new_coins
+
     def inventory(self, guild_id: int, user_id: int) -> dict[str, int]:
         with self._lock:
             rows = self._conn.execute(

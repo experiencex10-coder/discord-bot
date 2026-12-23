@@ -36,6 +36,7 @@ EXTENSIONS = (
     "cogs.pairs",
     "cogs.myroom",
     "cogs.recruit_post",
+    "cogs.minecraft",
 )
 
 

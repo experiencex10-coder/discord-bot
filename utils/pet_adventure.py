@@ -212,6 +212,46 @@ ITEMS: dict[str, dict] = {
         "crit": 0.10,
         "desc": "周年限定装備：HP+160 / 攻撃+38 / 防御+28 / 会心+10%",
     },
+    # マイクラ連動限定アイテム・装備
+    "mc_golden_apple": {
+        "name": "金のリンゴ",
+        "emoji": "🍎",
+        "kind": "consumable",
+        "desc": "マイクラ限定：成長+5・まんぷく全回復・げんき全回復",
+    },
+    "mc_iron_sword": {
+        "name": "鉄の剣",
+        "emoji": "⚔️",
+        "kind": "equip",
+        "hp": 60,
+        "atk": 20,
+        "defense": 12,
+        "spd": 8,
+        "crit": 0.04,
+        "desc": "マイクラ限定装備：HP+60 / 攻撃+20 / 防御+12 / 素早さ+8",
+    },
+    "mc_diamond_sword": {
+        "name": "ダイヤの剣",
+        "emoji": "💎",
+        "kind": "equip",
+        "hp": 120,
+        "atk": 40,
+        "defense": 22,
+        "spd": 16,
+        "crit": 0.08,
+        "desc": "マイクラ限定装備：HP+120 / 攻撃+40 / 防御+22 / 会心+8%",
+    },
+    "mc_netherite_armor": {
+        "name": "ネザライトの鎧",
+        "emoji": "🔥",
+        "kind": "equip",
+        "hp": 210,
+        "atk": 46,
+        "defense": 42,
+        "spd": 18,
+        "crit": 0.10,
+        "desc": "マイクラ最強装備：HP+210 / 攻撃+46 / 防御+42 / 会心+10%",
+    },
 }
 
 DUNGEONS: dict[str, dict] = {
