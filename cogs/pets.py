@@ -931,22 +931,44 @@ def _rpg_battle_embed(session: RpgBattleSession, *, filename: str, footer_note: 
     return embed
 
 
-class RpgSpellSelectView(discord.ui.View):
+class _SafeRpgView(discord.ui.View):
+    """コマンド選択時の予期せぬ例外を安全に吸収する基底ビュー。"""
+
+    async def on_error(
+        self,
+        interaction: discord.Interaction,
+        error: Exception,
+        item: discord.ui.Item,
+    ) -> None:
+        logger.exception("RPGバトルUIの操作処理でエラーが発生しました: item=%s", getattr(item, "label", item))
+        msg = "⚠️ コマンド処理中に一時的なエラーが発生しました。もう一度お試しください。"
+        try:
+            if interaction.response.is_done():
+                await interaction.followup.send(msg, ephemeral=True)
+            else:
+                await interaction.response.send_message(msg, ephemeral=True)
+        except discord.HTTPException:
+            pass
+
+
+class RpgSpellSelectView(_SafeRpgView):
     def __init__(self, cog: PetCog, session: RpgBattleSession, user_id: int) -> None:
         super().__init__(timeout=60)
         self.cog = cog
         self.session = session
         self.user_id = user_id
         member = session.get_member(user_id)
-        spells = list(RPG_JOBS[member.job_key]["spells"]) if member else []  # type: ignore[arg-type]
+        spells = list(RPG_JOBS[member.job_key]["spells"]) if member and member.job_key in RPG_JOBS else []  # type: ignore[arg-type]
         options = [
             discord.SelectOption(
-                label=f"{sp['name']}（消費MP {sp['mp']}）",
+                label=f"{sp['name']}（消費MP {sp['mp']}）"[:100],
                 value=str(sp["key"]),
                 description=str(sp["desc"])[:100],
             )
             for sp in spells
         ]
+        if not options:
+            options.append(discord.SelectOption(label="使えるまほうがありません", value="none"))
         select = discord.ui.Select(placeholder="使うまほうを選択してください", options=options)
         select.callback = self._on_select  # type: ignore[method-assign]
         self.add_item(select)
@@ -955,12 +977,19 @@ class RpgSpellSelectView(discord.ui.View):
         if interaction.user.id != self.user_id:
             await interaction.response.send_message("本人のみ選択できます。", ephemeral=True)
             return
-        spell_key = str(interaction.data["values"][0])  # type: ignore[index]
+        values = (interaction.data or {}).get("values") if isinstance(interaction.data, dict) else None
+        if not values:
+            await interaction.response.send_message("選択内容を読み取れませんでした。", ephemeral=True)
+            return
+        spell_key = str(values[0])
         self.stop()
+        if spell_key == "none":
+            await interaction.response.edit_message(content="使えるまほうがありません。", view=None)
+            return
         await self.cog.submit_rpg_action(interaction, self.session, self.user_id, "magic", spell_key, selected_cmd=1)
 
 
-class RpgItemSelectView(discord.ui.View):
+class RpgItemSelectView(_SafeRpgView):
     def __init__(self, cog: PetCog, session: RpgBattleSession, user_id: int) -> None:
         super().__init__(timeout=60)
         self.cog = cog
@@ -997,7 +1026,7 @@ class RpgItemSelectView(discord.ui.View):
         await self.cog.submit_rpg_action(interaction, self.session, self.user_id, "item", item_key, selected_cmd=2)
 
 
-class RpgTacticSelectView(discord.ui.View):
+class RpgTacticSelectView(_SafeRpgView):
     def __init__(self, cog: PetCog, session: RpgBattleSession, user_id: int) -> None:
         super().__init__(timeout=60)
         self.cog = cog
@@ -1032,7 +1061,7 @@ class RpgTacticSelectView(discord.ui.View):
             )
 
 
-class RpgCoopLobbyView(discord.ui.View):
+class RpgCoopLobbyView(_SafeRpgView):
     def __init__(self, cog: PetCog, session: RpgBattleSession) -> None:
         super().__init__(timeout=600)
         self.cog = cog
@@ -1070,7 +1099,7 @@ class RpgCoopLobbyView(discord.ui.View):
         await self.cog.handle_rpg_job_change(interaction, self.session, str(interaction.data["values"][0]))  # type: ignore[index]
 
 
-class RpgBattleView(discord.ui.View):
+class RpgBattleView(_SafeRpgView):
     def __init__(self, cog: PetCog, session: RpgBattleSession) -> None:
         super().__init__(timeout=900)
         self.cog = cog
@@ -2916,12 +2945,15 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             await interaction.response.defer(ephemeral=True)
 
         outcome: TurnOutcome = session.resolve_turn()
-        use_gif = outcome.total_player_dmg > 0
-        filename = "rpg_turn.gif" if use_gif else "rpg_battle.png"
-        media_bytes = await asyncio.to_thread(
-            render_rpg_turn_gif if use_gif else render_rpg_battle_png,
-            *( (session, outcome) if use_gif else (session,) ),
-        )
+        filename = "rpg_turn.gif"
+        try:
+            media_bytes = await asyncio.to_thread(render_rpg_turn_gif, session, outcome)
+            if not media_bytes.startswith(b"GIF"):
+                filename = "rpg_battle.png"
+        except Exception:
+            logger.exception("モーションGIFの生成に失敗したため静止画へフォールバックします")
+            filename = "rpg_battle.png"
+            media_bytes = await asyncio.to_thread(render_rpg_battle_png, session)
 
         view: discord.ui.View | None = RpgBattleView(self, session) if session.phase == "active" else None
         footer: str | None = None

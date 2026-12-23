@@ -9,19 +9,20 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageSequence
 
 from utils.pet_adventure import compute_combat_stats
 from utils.pets import Pet
 
 BATTLE_ASSET_DIR = Path(__file__).resolve().parent.parent / "assets" / "battle"
+MOTIONS_DIR = BATTLE_ASSET_DIR / "motions"
 BASE_SCENE_FILE = BATTLE_ASSET_DIR / "final_boss_scene.jpg"
 FONT_BOLD_PATH = Path(r"C:\Windows\Fonts\YuGothB.ttc")
 
 W, H = 1280, 720
 NAVY = (15, 20, 52)
 
-# 職業定義
+# 職業定義（ファンタジー技名）
 RPG_JOBS: dict[str, dict[str, object]] = {
     "hero": {
         "name": "勇者",
@@ -31,8 +32,8 @@ RPG_JOBS: dict[str, dict[str, object]] = {
         "atk_mult": 1.15,
         "def_mult": 1.08,
         "spells": [
-            {"key": "giga_slash", "name": "ギガ斬り", "mp": 24, "kind": "dmg", "power": 2.15, "desc": "星の力で大ダメージ"},
-            {"key": "behoimi", "name": "ベホイミ", "mp": 14, "kind": "heal_self", "power": 0.45, "desc": "自分のHPを大きく回復"},
+            {"key": "luminous_blade", "name": "星天斬・ルミナスブレイド", "mp": 24, "kind": "dmg", "power": 2.15, "desc": "星光を纏う聖剣で敵を切り裂く特大斬撃"},
+            {"key": "lumiere_heal", "name": "聖光の癒やし・ルミエール", "mp": 14, "kind": "heal_self", "power": 0.45, "desc": "聖なる光で自分のHPを大きく回復"},
         ],
     },
     "warrior": {
@@ -43,8 +44,8 @@ RPG_JOBS: dict[str, dict[str, object]] = {
         "atk_mult": 1.20,
         "def_mult": 1.25,
         "spells": [
-            {"key": "power_blow", "name": "渾身の一撃", "mp": 18, "kind": "dmg", "power": 2.0, "desc": "全力の一撃で粉砕"},
-            {"key": "cover_all", "name": "かばう陣形", "mp": 12, "kind": "buff_def", "power": 0.35, "desc": "2ターン味方全体の被ダメ軽減"},
+            {"key": "fenrir_fang", "name": "蒼狼覇撃・フェンリルファング", "mp": 18, "kind": "dmg", "power": 2.0, "desc": "蒼き闘気を爆発させる渾身の一撃"},
+            {"key": "aegis_wall", "name": "聖盾結界・イージスウォール", "mp": 12, "kind": "buff_def", "power": 0.35, "desc": "2ターン味方全体の被ダメを大幅軽減"},
         ],
     },
     "priest": {
@@ -55,8 +56,8 @@ RPG_JOBS: dict[str, dict[str, object]] = {
         "atk_mult": 0.90,
         "def_mult": 1.05,
         "spells": [
-            {"key": "behomara", "name": "ベホマラー", "mp": 22, "kind": "heal_all", "power": 0.42, "desc": "味方全員のHPを大回復"},
-            {"key": "holy_ray", "name": "ホーリー", "mp": 18, "kind": "dmg", "power": 1.85, "desc": "聖なる光で敵を浄化"},
+            {"key": "celestial_heal", "name": "星導の福音・セレスティアルヒール", "mp": 22, "kind": "heal_all", "power": 0.42, "desc": "黄金の聖域で味方全員のHPを大回復"},
+            {"key": "seraphim_ray", "name": "天界裁光・セラフィムレイ", "mp": 18, "kind": "dmg", "power": 1.85, "desc": "天より降り注ぐ聖光で敵を浄化"},
         ],
     },
     "mage": {
@@ -67,8 +68,8 @@ RPG_JOBS: dict[str, dict[str, object]] = {
         "atk_mult": 1.28,
         "def_mult": 0.92,
         "spells": [
-            {"key": "meteor", "name": "メテオバースト", "mp": 28, "kind": "dmg", "power": 2.45, "desc": "特大の星屑魔法を放つ"},
-            {"key": "baikiruto", "name": "バイキルト", "mp": 16, "kind": "buff_atk", "power": 0.30, "desc": "2ターン味方全体の攻撃力UP"},
+            {"key": "astral_meteor", "name": "紅蓮星雨・アストラルメテオ", "mp": 28, "kind": "dmg", "power": 2.45, "desc": "無数の星屑と紅蓮の魔力を降り注ぐ極大魔法"},
+            {"key": "arcana_boost", "name": "星辰覚醒・アルカナブースト", "mp": 16, "kind": "buff_atk", "power": 0.30, "desc": "2ターン味方全体の攻撃力を大幅強化"},
         ],
     },
 }
@@ -151,10 +152,10 @@ RPG_BOSSES: dict[str, dict[str, object]] = {
 }
 
 BOSS_SKILLS = (
-    ("星屑の閃光", 1.0, False),
-    ("時空の刃", 1.32, False),
-    ("終焉の星雨", 0.88, True),
-    ("始まりを刻む光", 1.12, True),
+    ("カレイドスコープ・フォース", 1.10, True),
+    ("星屑の終焉・エクリプスノヴァ", 0.94, True),
+    ("時空断絶・クロノスブレイド", 1.32, False),
+    ("創世の審判・ジェネシスレイ", 1.08, False),
 )
 
 
@@ -237,6 +238,7 @@ class TurnOutcome:
     total_player_dmg: int
     top_attacker_idx: int | None
     phase: str  # "active", "victory", "defeat", "fled"
+    motion_kind: str = "attack"  # "attack", "boss_skill", "heal_buff", "static"
 
 
 @dataclass
@@ -299,6 +301,7 @@ class RpgBattleSession:
         top_dmg = -1
         top_attacker_idx: int | None = None
         last_hero_line = ""
+        used_heal_or_buff = False
 
         for m in self.party:
             m.guarding = False
@@ -315,6 +318,7 @@ class RpgBattleSession:
             atk_mult = 1.30 if self.buff_atk_turns > 0 else 1.0
 
             if kind == "guard":
+                used_heal_or_buff = True
                 m.guarding = True
                 mp_gain = min(m.max_mp - m.mp, max(10, int(m.max_mp * 0.12)))
                 m.mp += mp_gain
@@ -370,10 +374,12 @@ class RpgBattleSession:
                             top_attacker_idx = idx
                         line = f"{m.pet_name} の『{sp_name}』！ {dmg:,} の大ダメージ！"
                     elif sp_kind == "heal_self":
+                        used_heal_or_buff = True
                         heal = max(30, int(round(m.max_hp * float(sp["power"]))))
                         m.hp = min(m.max_hp, m.hp + heal)
                         line = f"{m.pet_name} は『{sp_name}』を唱え HPが {heal} 回復！"
                     elif sp_kind == "heal_all":
+                        used_heal_or_buff = True
                         healed = 0
                         for ally in self.party:
                             if ally.alive:
@@ -382,10 +388,12 @@ class RpgBattleSession:
                                 healed = max(healed, h)
                         line = f"{m.pet_name} の『{sp_name}』！ 味方全員のHPが大きく回復！"
                     elif sp_kind == "buff_def":
+                        used_heal_or_buff = True
                         self.buff_def_turns = max(self.buff_def_turns, 2)
                         m.guarding = True
                         line = f"{m.pet_name} の『{sp_name}』！ 味方全体の防御力が上がった！"
                     else:
+                        used_heal_or_buff = True
                         self.buff_atk_turns = max(self.buff_atk_turns, 2)
                         line = f"{m.pet_name} の『{sp_name}』！ 味方全体の攻撃力が上がった！"
                     log_lines.append(line)
@@ -475,6 +483,15 @@ class RpgBattleSession:
             msg2 = boss_line or "次のコマンドを選んでください！"
 
         self.last_messages = (msg1, msg2)
+        if used_heal_or_buff and total_player_dmg <= 0:
+            motion_kind = "heal_buff"
+        elif is_aoe and (self.phase == "defeat" or random.random() < 0.55):
+            motion_kind = "boss_skill"
+        elif total_player_dmg > 0:
+            motion_kind = "attack"
+        else:
+            motion_kind = "heal_buff" if used_heal_or_buff else "boss_skill"
+
         return TurnOutcome(
             messages=self.last_messages,
             log_lines=log_lines,
@@ -483,6 +500,7 @@ class RpgBattleSession:
             total_player_dmg=total_player_dmg,
             top_attacker_idx=top_attacker_idx,
             phase=self.phase,
+            motion_kind=motion_kind,
         )
 
 
@@ -491,6 +509,7 @@ class RpgBattleSession:
 # ==============================================================================
 _CACHED_BASE: Image.Image | None = None
 _CACHED_PORTRAITS: dict[str, Image.Image] | None = None
+_CACHED_MOTIONS: dict[str, list[Image.Image]] = {}
 _FONT_CACHE: dict[int, ImageFont.FreeTypeFont] = {}
 
 
@@ -699,8 +718,131 @@ def render_rpg_battle_png(session: RpgBattleSession) -> bytes:
     return buf.getvalue()
 
 
+def _get_motion_frames(kind: str) -> list[Image.Image] | None:
+    """assets/battle/motions/{kind}.gif のフレームをキャッシュ読み込みする（欠損時はNone）。"""
+    if kind in _CACHED_MOTIONS:
+        return _CACHED_MOTIONS[kind]
+    path = MOTIONS_DIR / f"{kind}.gif"
+    if not path.exists():
+        return None
+    try:
+        with Image.open(path) as gif:
+            frames = [fr.convert("RGBA") for fr in ImageSequence.Iterator(gif)]
+        if frames:
+            _CACHED_MOTIONS[kind] = frames
+            return frames
+    except Exception:
+        return None
+    return None
+
+
+def _draw_rpg_box(d: ImageDraw.ImageDraw, box: tuple[int, int, int, int], radius: int = 5) -> None:
+    d.rounded_rectangle(box, radius=radius, fill=(*NAVY, 245), outline=(244, 212, 124, 255), width=2)
+
+
+def _overlay_motion_hud(
+    frame: Image.Image,
+    portraits: dict[str, Image.Image],
+    session: RpgBattleSession,
+    *,
+    boss_hp: int,
+    messages: tuple[str, str],
+) -> Image.Image:
+    """720x405 モーションフレームの上にリアルタイムのボスHP・パーティHP/MP・メッセージ欄を合成する。"""
+    img = frame.copy()
+    mw, mh = img.size
+    sx_r, sy_r = mw / 1280.0, mh / 720.0
+    sx = lambda v: int(round(v * sx_r))
+    sy = lambda v: int(round(v * sy_r))
+    d = ImageDraw.Draw(img)
+    boss = session.boss_info
+    solo = session.mode == "solo"
+
+    # 1. 左上ボスHUD
+    _draw_rpg_box(d, (sx(28), sy(34), sx(448), sy(128)), radius=6)
+    _draw_rpg_box(d, (sx(118), sy(12), sx(292), sy(46)), radius=4)
+    d.text((sx(205), sy(29)), str(boss["badge"]), font=_font(12), fill=(255, 244, 198, 255), anchor="mm")
+    d.text((sx(54), sy(68)), str(boss["name"]), font=_font(12), fill=(255, 255, 255, 255), anchor="lm")
+    d.text((sx(432), sy(68)), str(boss["level_text"]), font=_font(11), fill=(255, 236, 162, 255), anchor="rm")
+    d.text((sx(54), sy(102)), "HP", font=_font(10), fill=(255, 232, 138, 255), anchor="lm")
+    r_b = boss_hp / max(1, session.boss_max_hp)
+    b_hi = (98, 242, 132) if r_b > 0.35 else (255, 118, 98)
+    b_lo = (36, 178, 82) if r_b > 0.35 else (204, 42, 42)
+    _draw_bar(d, (sx(90), sy(94), sx(430), sy(110)), r_b, b_hi, b_lo)
+
+    # 2. パーティ4枠ステータスカード
+    card_xs = (26, 278, 528, 778)
+    for i in range(4):
+        x0, y0, x1, y1 = sx(card_xs[i]), sy(514), sx(card_xs[i] + 236), sy(586)
+        _draw_rpg_box(d, (x0, y0, x1, y1), radius=4)
+        member = session.party[i] if i < len(session.party) else None
+        if member is None:
+            empty_txt = "― 空き枠 ―" if not solo else "― ソロ ―"
+            d.text(((x0 + x1) // 2, (y0 + y1) // 2), empty_txt, font=_font(9), fill=(116, 130, 172, 255), anchor="mm")
+            continue
+
+        port = portraits.get(member.portrait_species, portraits["dog"]).resize((sx(48), sy(48)), Image.Resampling.BILINEAR)
+        img.paste(port, (x0 + 3, y0 + 5))
+        d = ImageDraw.Draw(img)
+        tx = x0 + sx(56)
+        short_name = member.pet_name[:5]
+        name_col = (255, 255, 255, 255) if member.alive else (160, 100, 105, 255)
+        d.text((tx, y0 + sy(16)), f"{short_name}({member.job_name})", font=_font(8), fill=name_col, anchor="lm")
+        d.text((x1 - 4, y0 + sy(16)), f"Lv.{member.level}", font=_font(8), fill=(255, 236, 162, 255), anchor="rm")
+        d.text((tx, y0 + sy(36)), "HP", font=_font(7), fill=(154, 245, 174, 255), anchor="lm")
+        m_r = member.hp / max(1, member.max_hp)
+        m_hi = (98, 242, 132) if m_r > 0.35 else (255, 118, 98)
+        m_lo = (34, 176, 82) if m_r > 0.35 else (204, 42, 42)
+        _draw_bar(d, (tx + 14, y0 + sy(31), x1 - 4, y0 + sy(41)), m_r, m_hi, m_lo)
+        d.text((tx, y0 + sy(55)), "MP", font=_font(7), fill=(138, 212, 255, 255), anchor="lm")
+        _draw_bar(d, (tx + 14, y0 + sy(50), x1 - 36, y0 + sy(60)), member.mp / max(1, member.max_mp), (102, 206, 255), (36, 128, 224))
+        d.text((x1 - 4, y0 + sy(55)), f"{member.mp}/{member.max_mp}", font=_font(7), fill=(230, 244, 255, 255), anchor="rm")
+
+    # 3. 下部メッセージウィンドウ
+    _draw_rpg_box(d, (sx(34), sy(598), sx(1246), sy(694)), radius=6)
+    d.text((sx(64), sy(630)), messages[0][:40], font=_font(13), fill=(255, 255, 255, 255), anchor="lm")
+    d.text((sx(64), sy(664)), messages[1][:40], font=_font(13), fill=(255, 246, 212, 255), anchor="lm")
+    d.polygon([(sx(1206), sy(668)), (sx(1224), sy(668)), (sx(1215), sy(682))], fill=(255, 226, 126, 255))
+
+    return img.convert("P", palette=Image.Palette.ADAPTIVE, colors=128)
+
+
 def render_rpg_turn_gif(session: RpgBattleSession, outcome: TurnOutcome) -> bytes:
-    """攻撃ヒット演出付きの短いアニメーションGIFを返す。"""
+    """行動に応じたバトルモーションGIF＋リアルタイムRPG UIを生成する（安全フォールバック付き）。"""
+    try:
+        motion_frames = _get_motion_frames(outcome.motion_kind)
+        if motion_frames:
+            _, portraits = _get_base_assets()
+            hp0 = outcome.boss_hp_before
+            hp1 = outcome.boss_hp_after
+            total = len(motion_frames)
+            out_frames: list[Image.Image] = []
+            for idx, base_fr in enumerate(motion_frames):
+                prog = min(1.0, max(0.0, (idx - 2) / max(1, total - 4)))
+                cur_hp = int(round(hp0 + (hp1 - hp0) * prog))
+                out_frames.append(
+                    _overlay_motion_hud(
+                        base_fr,
+                        portraits,
+                        session,
+                        boss_hp=cur_hp,
+                        messages=outcome.messages,
+                    )
+                )
+            buf = io.BytesIO()
+            out_frames[0].save(
+                buf,
+                format="GIF",
+                save_all=True,
+                append_images=out_frames[1:],
+                duration=150,
+                loop=0,
+            )
+            return buf.getvalue()
+    except Exception:
+        pass
+
+    # フォールバック（モーション素材がない場合は従来の静止画ベースGIF）
     if outcome.total_player_dmg <= 0:
         return render_rpg_battle_png(session)
 
