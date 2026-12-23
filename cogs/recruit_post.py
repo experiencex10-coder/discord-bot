@@ -1,7 +1,7 @@
 """匿名募集・名前あり募集パネル（性別別自動振り分け＋立候補／取り消す／募集終了ボタン対応）。
 
-男性ユーザーが募集した場合 → 女性募集チャンネルへ投稿
-女性ユーザーが募集した場合 → 男性募集チャンネルへ投稿
+男性ユーザーが募集した場合 → 男性募集チャンネルへ投稿
+女性ユーザーが募集した場合 → 女性募集チャンネルへ投稿
 """
 
 from __future__ import annotations
@@ -82,10 +82,10 @@ def build_recruit_embed(entry: dict[str, Any]) -> discord.Embed:
     gender = entry.get("gender")
     if closed:
         color = 0x7F8C8D
-    elif gender == "female":
-        color = 0x5865F2  # 女性→男性募集：ブルー
+    elif gender == "male":
+        color = 0x5865F2  # 男性→男性募集：ブルー
     else:
-        color = 0xF48FB1  # 男性→女性募集：ピンク（スクショ準拠）
+        color = 0xF48FB1  # 女性→女性募集：ピンク
 
     lines: list[str] = []
     if mode == "named" and entry.get("host_id"):
@@ -320,10 +320,10 @@ class RecruitPostCog(commands.Cog):
 
         gender = detect_member_gender(member, panel_cfg)
         if gender == "male":
-            target_id = panel_cfg.get("female_recruit_channel_id")
+            target_id = panel_cfg.get("male_recruit_channel_id")
             gender_label = "男性"
         elif gender == "female":
-            target_id = panel_cfg.get("male_recruit_channel_id")
+            target_id = panel_cfg.get("female_recruit_channel_id")
             gender_label = "女性"
         else:
             target_id = panel_cfg.get("other_channel_id")
@@ -514,11 +514,11 @@ class RecruitPostCog(commands.Cog):
 
     @app_commands.command(
         name="recruit_post_panel",
-        description="匿名募集・名前あり募集パネルを設置します（男性→女性募集 / 女性→男性募集へ自動振分）",
+        description="匿名募集・名前あり募集パネルを設置します（男性→男性募集 / 女性→女性募集へ自動振分）",
     )
     @app_commands.describe(
-        female_recruit_channel="男性ユーザーが募集したときの投稿先（例: #女性募集）",
-        male_recruit_channel="女性ユーザーが募集したときの投稿先（例: #男性募集）",
+        male_recruit_channel="男性ユーザーが募集したときの投稿先（例: #男性募集）",
+        female_recruit_channel="女性ユーザーが募集したときの投稿先（例: #女性募集）",
         day_role="昼の通知ロール（7:00〜23:59・省略可）",
         night_role="深夜の通知ロール（0:00〜6:59・例: @えぶりわん(深夜)・省略可）",
         male_role="男性ロール（省略時はロール名『男性』やプロフィール登録から自動判定）",
@@ -533,8 +533,8 @@ class RecruitPostCog(commands.Cog):
     async def recruit_post_panel(
         self,
         interaction: discord.Interaction,
-        female_recruit_channel: discord.TextChannel,
         male_recruit_channel: discord.TextChannel,
+        female_recruit_channel: discord.TextChannel,
         day_role: discord.Role | None = None,
         night_role: discord.Role | None = None,
         male_role: discord.Role | None = None,
@@ -570,8 +570,8 @@ class RecruitPostCog(commands.Cog):
 
         await interaction.response.send_message(
             f"✅ 募集パネルを設置しました。\n"
-            f"• 男性ユーザー ➡ {female_recruit_channel.mention}\n"
-            f"• 女性ユーザー ➡ {male_recruit_channel.mention}",
+            f"• 男性ユーザー ➡ {male_recruit_channel.mention}\n"
+            f"• 女性ユーザー ➡ {female_recruit_channel.mention}",
             ephemeral=True,
         )
         await interaction.channel.send(
