@@ -64,6 +64,7 @@ from utils.pets import (
     ACTION_LABELS,
     FOOD_MAX,
     NAME_MAX,
+    PET_ACCESSORIES,
     SPECIAL_SPECIES,
     SPECIES,
     VC_SECONDS_PER_FOOD,
@@ -141,25 +142,30 @@ def _food_line(pet: Pet) -> str:
     return f"エサ: **{pet.food}** / {FOOD_MAX}　VC **{minutes}/{need}分** で次のエサ"
 
 
-def pet_gif_filename(pet: Pet) -> str:
-    """進化段階・レベル・気分ごとに一意なファイル名を返し、Discordの古い画像キャッシュを防ぐ。"""
+def pet_gif_filename(pet: Pet, *, accessory: str | None = None) -> str:
+    """進化段階・レベル・気分・装飾品ごとに一意なファイル名を返し、Discordの古い画像キャッシュを防ぐ。"""
     species = pet.species if (pet.species in SPECIES or pet.species in SPECIAL_SPECIES) else "dog"
     stage = evolution_stage(pet.level)
     mood_code = abs(hash(mood_text(pet))) % 1000
-    return f"pet_{species}_s{stage}_lv{pet.level}_{mood_code}.gif"
+    acc_tag = accessory or "none"
+    return f"pet_{species}_s{stage}_lv{pet.level}_{acc_tag}_{mood_code}.gif"
 
 
-def pet_embed(owner: discord.abc.User, pet: Pet) -> discord.Embed:
+def pet_embed(owner: discord.abc.User, pet: Pet, *, accessory: str | None = None) -> discord.Embed:
     info = pet.species_info
     level, into, need = level_progress(pet.xp)
     stage = growth_stage(level, pet.species)
-    fname = pet_gif_filename(pet)
+    fname = pet_gif_filename(pet, accessory=accessory)
+    acc_line = ""
+    if accessory and accessory in PET_ACCESSORIES:
+        acc_info = PET_ACCESSORIES[accessory]
+        acc_line = f"\n装飾品: {acc_info['emoji']} **{acc_info['name']}**"
     embed = discord.Embed(
         title=f"{info['emoji']} {pet.name}",
         description=(
             f"{owner.mention} の{info['name']}　／　**{stage}**\n"
             f"*{info['flavor']}*\n"
-            f"ようす: **{mood_text(pet)}**\n"
+            f"ようす: **{mood_text(pet)}**{acc_line}\n"
             f"{_food_line(pet)}"
         ),
         color=0xD4AF37,
@@ -182,15 +188,15 @@ def pet_embed(owner: discord.abc.User, pet: Pet) -> discord.Embed:
         inline=False,
     )
     embed.set_image(url=f"attachment://{fname}")
-    embed.set_footer(text="このパネルは本人だけが見られます。時間とともに、おなかや元気は少しずつ減ります")
+    embed.set_footer(text="このパネルは本人だけが見られます。/pet accessory で装飾品を着せ替えできます")
     return embed
 
 
-def pet_status_embed(owner: discord.abc.User, pet: Pet) -> discord.Embed:
+def pet_status_embed(owner: discord.abc.User, pet: Pet, *, accessory: str | None = None) -> discord.Embed:
     info = pet.species_info
     level, into, need = level_progress(pet.xp)
     stage = growth_stage(level, pet.species)
-    fname = pet_gif_filename(pet)
+    fname = pet_gif_filename(pet, accessory=accessory)
     affection = int(round(pet.happiness))
     if need:
         level_line = f"**Lv.{level}**　**{stage}**　次まで **{into}/{need}**"
@@ -207,9 +213,14 @@ def pet_status_embed(owner: discord.abc.User, pet: Pet) -> discord.Embed:
         value=f"`{stat_bar(pet.happiness)}` **{affection}** / 100",
         inline=False,
     )
+    acc_txt = (
+        f" ／ {PET_ACCESSORIES[accessory]['emoji']} {PET_ACCESSORIES[accessory]['name']}"
+        if accessory and accessory in PET_ACCESSORIES
+        else ""
+    )
     embed.add_field(
         name="現在の姿",
-        value=f"**Lv.{level} {stage}**",
+        value=f"**Lv.{level} {stage}**{acc_txt}",
         inline=False,
     )
     embed.set_image(url=f"attachment://{fname}")
@@ -217,10 +228,10 @@ def pet_status_embed(owner: discord.abc.User, pet: Pet) -> discord.Embed:
     return embed
 
 
-def pet_file(pet: Pet) -> discord.File:
+def pet_file(pet: Pet, *, accessory: str | None = None) -> discord.File:
     species = pet.species if (pet.species in SPECIES or pet.species in SPECIAL_SPECIES) else "dog"
-    gif_bytes = render_pet_gif(species, pet.level, mood=mood_text(pet))
-    return discord.File(io.BytesIO(gif_bytes), filename=pet_gif_filename(pet))
+    gif_bytes = render_pet_gif(species, pet.level, mood=mood_text(pet), accessory=accessory)
+    return discord.File(io.BytesIO(gif_bytes), filename=pet_gif_filename(pet, accessory=accessory))
 
 
 def select_panel_embed() -> discord.Embed:
@@ -885,6 +896,63 @@ class PetJobView(discord.ui.View):
         await self.cog.handle_job_change(interaction, str(values[0]))
 
 
+class PetAccessoryView(discord.ui.View):
+    """ペットの装飾品着せ替えセレクトメニュー。"""
+
+    def __init__(self, cog: PetCog, user_id: int, current_acc: str | None) -> None:
+        super().__init__(timeout=180)
+        self.cog = cog
+        self.user_id = user_id
+        options = [
+            discord.SelectOption(
+                label="装飾品を外す（なし）",
+                value="none",
+                description="元のシンプルな姿に戻します",
+                emoji="✖️",
+                default=(current_acc is None),
+            )
+        ]
+        for key, info in PET_ACCESSORIES.items():
+            options.append(
+                discord.SelectOption(
+                    label=info["name"],
+                    value=key,
+                    description=info["desc"][:100],
+                    emoji=info["emoji"],
+                    default=(key == current_acc),
+                )
+            )
+        select = discord.ui.Select(placeholder="付ける装飾品を選んでください", options=options[:25])
+        select.callback = self._on_select  # type: ignore[method-assign]
+        self.add_item(select)
+
+    async def on_error(
+        self,
+        interaction: discord.Interaction,
+        error: Exception,
+        item: discord.ui.Item,
+    ) -> None:
+        logger.exception("装飾品UIの操作処理でエラーが発生しました")
+        msg = "⚠️ 着せ替え処理中に一時的なエラーが発生しました。もう一度お試しください。"
+        try:
+            if interaction.response.is_done():
+                await interaction.followup.send(msg, ephemeral=True)
+            else:
+                await interaction.response.send_message(msg, ephemeral=True)
+        except discord.HTTPException:
+            pass
+
+    async def _on_select(self, interaction: discord.Interaction) -> None:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("本人のみ着せ替えできます。", ephemeral=True)
+            return
+        values = (interaction.data or {}).get("values") if isinstance(interaction.data, dict) else None
+        if not values:
+            await interaction.response.send_message("選択を読み取れませんでした。", ephemeral=True)
+            return
+        await self.cog.handle_accessory_change(interaction, str(values[0]))
+
+
 class RaidBossView(discord.ui.View):
     """サーバー協力レイドボス戦の操作ボタンビュー。"""
 
@@ -1421,7 +1489,8 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
                 return channel or message.channel, message
             return None
 
-        embed = pet_status_embed(member, pet) if status else pet_embed(member, pet)
+        acc = self.store.get_accessory(guild.id, member.id)
+        embed = pet_status_embed(member, pet, accessory=acc) if status else pet_embed(member, pet, accessory=acc)
         view = pet_action_view(member.id)
         panel_content = content if content is not None else "ボタンでお世話できます。"
 
@@ -1431,7 +1500,7 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
                     content=panel_content,
                     embed=embed,
                     view=view,
-                    attachments=[pet_file(pet)],
+                    attachments=[pet_file(pet, accessory=acc)],
                 )
                 return message.channel, message
             except discord.HTTPException:
@@ -1446,7 +1515,7 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
                 content=panel_content,
                 embed=embed,
                 view=view,
-                file=pet_file(pet),
+                file=pet_file(pet, accessory=acc),
             )
         except discord.HTTPException:
             logger.warning("ペットパネルを送れませんでした: user=%s", member.id, exc_info=True)
@@ -1757,9 +1826,10 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             )
             await self._reply_panel_ready(interaction, opened)
             return
+        acc = self.store.get_accessory(interaction.guild.id, target.id)
         await interaction.response.send_message(
-            embed=pet_status_embed(target, pet),
-            file=pet_file(pet),
+            embed=pet_status_embed(target, pet, accessory=acc),
+            file=pet_file(pet, accessory=acc),
         )
 
     @app_commands.command(name="adopt", description="ペットを迎えます")
@@ -2500,6 +2570,69 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         await interaction.response.send_message(
             embed=self._build_job_embed(member, pet, jkey, jxp),
             view=PetJobView(self, member.id, jkey, jlv),
+            ephemeral=True,
+        )
+
+    async def handle_accessory_change(self, interaction: discord.Interaction, raw_key: str) -> None:
+        ctx = self._require_guild_member(interaction)
+        if ctx is None:
+            await interaction.response.send_message("サーバー内でのみ使えます。", ephemeral=True)
+            return
+        guild, member = ctx
+        pet = self.store.get(guild.id, member.id)
+        if pet is None:
+            await interaction.response.send_message("先に `/pet menu` でペットを迎えてください。", ephemeral=True)
+            return
+        new_acc = None if raw_key == "none" else self.store.set_accessory(guild.id, member.id, raw_key)
+        if raw_key == "none":
+            self.store.set_accessory(guild.id, member.id, None)
+        await interaction.response.defer(ephemeral=True)
+        fname = pet_gif_filename(pet, accessory=new_acc)
+        label = f"{PET_ACCESSORIES[new_acc]['emoji']} **{PET_ACCESSORIES[new_acc]['name']}**" if new_acc else "なし（外しました）"
+        embed = discord.Embed(
+            title=f"🎀 {pet.name} の着せ替え",
+            description=f"現在の装飾品: {label}",
+            color=0xE8A0B8,
+        )
+        embed.set_image(url=f"attachment://{fname}")
+        f = await asyncio.to_thread(pet_file, pet, accessory=new_acc)
+        await interaction.edit_original_response(
+            embed=embed,
+            attachments=[f],
+            view=PetAccessoryView(self, member.id, new_acc),
+        )
+        await self.refresh_owner_panel(guild, member, pet)
+
+    @app_commands.command(name="accessory", description="ペットにリボン・王冠・メガネなどの装飾品を付けます")
+    @app_commands.guild_only()
+    async def accessory(self, interaction: discord.Interaction) -> None:
+        ctx = self._require_guild_member(interaction)
+        if ctx is None:
+            await interaction.response.send_message("サーバー内でのみ使えます。", ephemeral=True)
+            return
+        guild, member = ctx
+        pet = self.store.get(guild.id, member.id)
+        if pet is None:
+            await interaction.response.send_message("先に `/pet menu` でペットを迎えてください。", ephemeral=True)
+            return
+        cur_acc = self.store.get_accessory(guild.id, member.id)
+        await interaction.response.defer(ephemeral=True)
+        fname = pet_gif_filename(pet, accessory=cur_acc)
+        label = f"{PET_ACCESSORIES[cur_acc]['emoji']} **{PET_ACCESSORIES[cur_acc]['name']}**" if cur_acc else "なし"
+        embed = discord.Embed(
+            title=f"🎀 {pet.name} の着せ替え",
+            description=(
+                f"現在の装飾品: {label}\n"
+                "下のメニューから好きな装飾品を選ぶと、ペットのGIFと個人パネルに即反映されます！"
+            ),
+            color=0xE8A0B8,
+        )
+        embed.set_image(url=f"attachment://{fname}")
+        f = await asyncio.to_thread(pet_file, pet, accessory=cur_acc)
+        await interaction.followup.send(
+            embed=embed,
+            file=f,
+            view=PetAccessoryView(self, member.id, cur_acc),
             ephemeral=True,
         )
 

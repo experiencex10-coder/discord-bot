@@ -85,6 +85,19 @@ ACTION_LABELS = {
     "clean": "ブラッシング",
 }
 
+PET_ACCESSORIES: dict[str, dict[str, str]] = {
+    "ribbon_red": {"name": "赤いリボン", "emoji": "🎀", "desc": "頭の上に可愛らしい赤いリボンを飾ります"},
+    "ribbon_pink": {"name": "ピンクのリボン", "emoji": "🩷", "desc": "ふんわり優しいピンクのリボンを飾ります"},
+    "flower_sakura": {"name": "桜の花飾り", "emoji": "🌸", "desc": "春風のような桜の花飾りを添えます"},
+    "glasses": {"name": "丸メガネ", "emoji": "👓", "desc": "知的な雰囲気のゴールド丸メガネを掛けます"},
+    "sunglasses": {"name": "サングラス", "emoji": "🕶️", "desc": "クールに決まるブラックサングラスを掛けます"},
+    "tophat": {"name": "シルクハット", "emoji": "🎩", "desc": "紳士・淑女風のクラシカルなシルクハット"},
+    "witch_hat": {"name": "魔法使いの帽子", "emoji": "🧙", "desc": "星飾りのついたファンタジー風の三角帽子"},
+    "halo": {"name": "天使の輪", "emoji": "😇", "desc": "頭上にふわりと輝く黄金のヘイロー"},
+    "crown": {"name": "ゴールドクラウン", "emoji": "👑", "desc": "宝石が輝く王者の黄金クラウン"},
+    "star_ring": {"name": "星屑オーラリング", "emoji": "✨", "desc": "周囲に煌めく星々の魔法リングを纏います"},
+}
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS pets (
     guild_id INTEGER NOT NULL,
@@ -146,6 +159,12 @@ CREATE TABLE IF NOT EXISTS pet_jobs (
     user_id INTEGER NOT NULL,
     job_key TEXT NOT NULL DEFAULT 'hero',
     job_xp INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (guild_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS pet_accessories (
+    guild_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    accessory_key TEXT,
     PRIMARY KEY (guild_id, user_id)
 );
 CREATE TABLE IF NOT EXISTS pet_settings (
@@ -954,6 +973,30 @@ class PetStore:
                 (guild_id, user_id),
             ).fetchone()
         return str(row[0]) if row and row[0] else None
+
+    def get_accessory(self, guild_id: int, user_id: int) -> str | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT accessory_key FROM pet_accessories WHERE guild_id = ? AND user_id = ?",
+                (guild_id, user_id),
+            ).fetchone()
+        key = str(row[0]) if row and row[0] else None
+        return key if key in PET_ACCESSORIES else None
+
+    def set_accessory(self, guild_id: int, user_id: int, accessory_key: str | None) -> str | None:
+        key = accessory_key if (accessory_key and accessory_key in PET_ACCESSORIES) else None
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO pet_accessories (guild_id, user_id, accessory_key)
+                VALUES (?, ?, ?)
+                ON CONFLICT(guild_id, user_id) DO UPDATE SET
+                    accessory_key = excluded.accessory_key
+                """,
+                (guild_id, user_id, key),
+            )
+            self._conn.commit()
+        return key
 
     def get_job(self, guild_id: int, user_id: int, *, species: str = "dog") -> tuple[str, int]:
         """(job_key, job_xp) を返す。未登録時は種族の初期ジョブ・XP 0 を返す。"""

@@ -176,8 +176,122 @@ def render_pet_image(species: str, level: int) -> bytes:
     return output.getvalue()
 
 
-def render_pet_gif(species: str, level: int, *, mood: str = "ごきげん") -> bytes:
-    """ペットの『ようす（気分）』に合わせて動きやエフェクトが変化するアニメーションGIFを生成する。"""
+def _apply_accessory(sprite: Image.Image, accessory: str | None) -> Image.Image:
+    """ペットの頭上・顔・周囲にドット絵風の装飾品を合成する（スプライトと一緒に動く）。"""
+    if not accessory:
+        return sprite
+    w, h = sprite.size
+    canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    canvas.paste(sprite, (0, 0), sprite)
+    bbox = sprite.getbbox()
+    if not bbox:
+        return canvas
+    bx0, by0, bx1, by1 = bbox
+    cx = (bx0 + bx1) // 2
+    bw = max(24, bx1 - bx0)
+    bh = max(24, by1 - by0)
+    head_y = max(14, by0 + int(bh * 0.08))
+    eye_y = by0 + int(bh * 0.34)
+    u = max(3, bw // 18)  # 装飾スケール基準
+    d = ImageDraw.Draw(canvas)
+
+    if accessory in ("ribbon_red", "ribbon_pink"):
+        main_c = (232, 48, 76, 255) if accessory == "ribbon_red" else (255, 134, 194, 255)
+        hi_c = (255, 140, 158, 255) if accessory == "ribbon_red" else (255, 206, 232, 255)
+        out_c = (70, 16, 30, 255)
+        ry = head_y
+        d.polygon([(cx, ry), (cx - u * 4, ry - u * 2), (cx - u * 4, ry + u * 2)], fill=main_c, outline=out_c, width=2)
+        d.polygon([(cx, ry), (cx + u * 4, ry - u * 2), (cx + u * 4, ry + u * 2)], fill=main_c, outline=out_c, width=2)
+        d.ellipse((cx - u, ry - u, cx + u, ry + u), fill=hi_c, outline=out_c, width=2)
+
+    elif accessory == "flower_sakura":
+        fx, fy = cx + int(bw * 0.22), head_y + u
+        for ox, oy in ((0, -u * 2), (u * 2, -u // 2), (u, u * 2), (-u, u * 2), (-u * 2, -u // 2)):
+            d.ellipse((fx + ox - u, fy + oy - u, fx + ox + u, fy + oy + u), fill=(255, 186, 220, 255), outline=(186, 78, 128, 255), width=1)
+        d.ellipse((fx - u, fy - u, fx + u, fy + u), fill=(255, 230, 118, 255))
+
+    elif accessory == "glasses":
+        r = max(6, int(u * 1.9))
+        gap = max(5, int(u * 2.2))
+        d.ellipse((cx - gap - r, eye_y - r, cx - gap + r, eye_y + r), fill=(210, 240, 255, 70), outline=(244, 204, 96, 255), width=3)
+        d.ellipse((cx + gap - r, eye_y - r, cx + gap + r, eye_y + r), fill=(210, 240, 255, 70), outline=(244, 204, 96, 255), width=3)
+        d.line((cx - gap + r, eye_y, cx + gap - r, eye_y), fill=(244, 204, 96, 255), width=3)
+
+    elif accessory == "sunglasses":
+        lw = max(10, int(u * 3.4))
+        lh = max(7, int(u * 2.1))
+        gap = max(3, u)
+        d.rounded_rectangle((cx - gap - lw, eye_y - lh // 2, cx - gap, eye_y + lh // 2), radius=3, fill=(20, 24, 36, 240), outline=(230, 236, 250, 255), width=2)
+        d.rounded_rectangle((cx + gap, eye_y - lh // 2, cx + gap + lw, eye_y + lh // 2), radius=3, fill=(20, 24, 36, 240), outline=(230, 236, 250, 255), width=2)
+        d.line((cx - gap, eye_y - 1, cx + gap, eye_y - 1), fill=(230, 236, 250, 255), width=2)
+        # 光沢ライン
+        d.line((cx - gap - lw + 3, eye_y - lh // 2 + 2, cx - gap - lw + 7, eye_y + lh // 2 - 2), fill=(255, 255, 255, 190), width=2)
+        d.line((cx + gap + 3, eye_y - lh // 2 + 2, cx + gap + 7, eye_y + lh // 2 - 2), fill=(255, 255, 255, 190), width=2)
+
+    elif accessory == "tophat":
+        by = head_y + u
+        brim_w = u * 5
+        hat_w = u * 3
+        hat_h = u * 4
+        d.rounded_rectangle((cx - brim_w, by - u, cx + brim_w, by + u // 2), radius=3, fill=(28, 30, 44, 255), outline=(12, 12, 20, 255), width=2)
+        d.rectangle((cx - hat_w, max(2, by - u - hat_h), cx + hat_w, by - u), fill=(34, 36, 54, 255), outline=(12, 12, 20, 255), width=2)
+        d.rectangle((cx - hat_w + 1, by - u * 2, cx + hat_w - 1, by - u), fill=(214, 52, 74, 255))
+
+    elif accessory == "witch_hat":
+        by = head_y + u
+        brim_w = u * 6
+        d.ellipse((cx - brim_w, by - u, cx + brim_w, by + u), fill=(68, 32, 118, 255), outline=(244, 206, 112, 255), width=2)
+        d.polygon(
+            [(cx - u * 3, by), (cx + u * 3, by), (cx + u, max(2, by - u * 5))],
+            fill=(82, 38, 142, 255),
+            outline=(244, 206, 112, 255),
+            width=2,
+        )
+        # 星飾り
+        d.ellipse((cx - u, by - u * 2, cx + u, by), fill=(255, 232, 118, 255))
+
+    elif accessory == "halo":
+        hy = max(6, by0 - u)
+        d.ellipse((cx - u * 4, hy - u, cx + u * 4, hy + u), outline=(255, 246, 178, 255), width=4)
+        d.ellipse((cx - u * 4 + 1, hy - u + 1, cx + u * 4 - 1, hy + u - 1), outline=(255, 212, 76, 255), width=2)
+
+    elif accessory == "crown":
+        by = head_y + u
+        cw = u * 4
+        ch = u * 3
+        top_y = max(2, by - ch)
+        pts = [
+            (cx - cw, by),
+            (cx - cw, top_y),
+            (cx - cw // 2, top_y + ch // 2),
+            (cx, max(1, top_y - u // 2)),
+            (cx + cw // 2, top_y + ch // 2),
+            (cx + cw, top_y),
+            (cx + cw, by),
+        ]
+        d.polygon(pts, fill=(252, 206, 68, 255), outline=(140, 88, 18, 255), width=2)
+        # 宝石
+        d.ellipse((cx - 4, by - u - 2, cx + 4, by - u + 6), fill=(235, 54, 92, 255))
+        d.ellipse((cx - cw // 2 - 3, by - u, cx - cw // 2 + 3, by - u + 6), fill=(86, 198, 255, 255))
+        d.ellipse((cx + cw // 2 - 3, by - u, cx + cw // 2 + 3, by - u + 6), fill=(86, 198, 255, 255))
+
+    elif accessory == "star_ring":
+        ry = (by0 + by1) // 2
+        d.arc((bx0 - u * 2, ry - u * 3, bx1 + u * 2, ry + u * 3), 0, 360, fill=(255, 232, 132, 215), width=3)
+        for sx, sy in ((bx0 - u, ry - u), (bx1 + u, ry + u), (cx, max(4, by0 - u))):
+            d.ellipse((sx - 4, sy - 4, sx + 4, sy + 4), fill=(255, 248, 196, 255))
+
+    return canvas
+
+
+def render_pet_gif(
+    species: str,
+    level: int,
+    *,
+    mood: str = "ごきげん",
+    accessory: str | None = None,
+) -> bytes:
+    """ペットの『ようす（気分）』と装飾品に合わせて動きや見た目が変化するアニメーションGIFを生成する。"""
     pet_level = max(1, int(level))
     stage = evolution_stage(pet_level)
     mood_key_map = {
@@ -201,7 +315,7 @@ def render_pet_gif(species: str, level: int, *, mood: str = "ごきげん") -> b
     ensure_sprite_files()
     key = species if species in SPECIES_KEYS else "dog"
     size = STAGE_PX[stage]
-    base_sprite = _fit_sprite(key, pet_level, size)
+    base_sprite = _apply_accessory(_fit_sprite(key, pet_level, size), accessory)
     pad_x = 34
     pad_top = 36
     pad_bottom = 42
