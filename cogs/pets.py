@@ -52,6 +52,14 @@ from utils.pet_interactive import (
     can_craft,
     format_recipe_cost,
 )
+from utils.pet_jobs import (
+    ALL_JOBS,
+    BASE_JOB_KEYS,
+    PROMOTION_LEVEL,
+    available_promotions,
+    get_job_info,
+    job_level_progress,
+)
 from utils.pets import (
     ACTION_LABELS,
     FOOD_MAX,
@@ -98,8 +106,8 @@ RPG_COOP_BOSS_CHOICES = [
 ]
 
 RPG_JOB_CHOICES = [
-    app_commands.Choice(name=f"{info['emoji']} {info['name']}", value=key)
-    for key, info in RPG_JOBS.items()
+    app_commands.Choice(name=f"{ALL_JOBS[key]['emoji']} {ALL_JOBS[key]['name']}", value=key)
+    for key in BASE_JOB_KEYS
 ]
 
 WEEKDAY_CHOICES = [
@@ -480,6 +488,16 @@ def _level_up_note(pet: Pet | None, old_lv: int, new_lv: int) -> str:
     return note
 
 
+def _job_xp_note(job_key: str, gain: int, old_lv: int, new_lv: int) -> str:
+    jinfo = get_job_info(job_key)
+    note = f" / ジョブXP+{gain}"
+    if new_lv > old_lv:
+        note += f" 🎖️{jinfo['emoji']}{jinfo['name']} Lv.{old_lv}→**Lv.{new_lv}**"
+        if int(jinfo["tier"]) == 1 and old_lv < PROMOTION_LEVEL <= new_lv:
+            note += " 🌟**上級ジョブ転職解禁！（`/pet job`）**"
+    return note
+
+
 def build_raid_embed(session: RaidSession, guild: discord.Guild | None) -> discord.Embed:
     remaining = max(0, int(session.ends_at - time.time()))
     mins, secs = divmod(remaining, 60)
@@ -785,6 +803,78 @@ class CraftSelectView(discord.ui.View):
         await self.cog.handle_craft_execute(interaction, recipe_key)
 
 
+class PetJobView(discord.ui.View):
+    """ジョブ変更・上級ジョブ転職用ビュー。"""
+
+    async def on_error(
+        self,
+        interaction: discord.Interaction,
+        error: Exception,
+        item: discord.ui.Item,
+    ) -> None:
+        logger.exception("ジョブUIの操作処理でエラーが発生しました: item=%s", getattr(item, "label", item))
+        msg = "⚠️ ジョブ操作中に一時的なエラーが発生しました。もう一度お試しください。"
+        try:
+            if interaction.response.is_done():
+                await interaction.followup.send(msg, ephemeral=True)
+            else:
+                await interaction.response.send_message(msg, ephemeral=True)
+        except discord.HTTPException:
+            pass
+
+    def __init__(self, cog: PetCog, user_id: int, current_job_key: str, job_level: int) -> None:
+        super().__init__(timeout=180)
+        self.cog = cog
+        self.user_id = user_id
+
+        base_options = [
+            discord.SelectOption(
+                label=f"【初期職】{ALL_JOBS[k]['name']}",
+                value=k,
+                description=f"{ALL_JOBS[k]['skill_name']} / {ALL_JOBS[k]['support_skill']}"[:100],
+                emoji=str(ALL_JOBS[k]["emoji"]),
+                default=(k == current_job_key),
+            )
+            for k in BASE_JOB_KEYS
+        ]
+        base_sel = discord.ui.Select(
+            placeholder="初期ジョブを変更する（勇者・戦士・僧侶・魔法使い）",
+            options=base_options,
+            row=0,
+        )
+        base_sel.callback = self._on_select_job  # type: ignore[method-assign]
+        self.add_item(base_sel)
+
+        promos = available_promotions(current_job_key, job_level)
+        if promos:
+            promo_options = [
+                discord.SelectOption(
+                    label=f"【上級転職】{ALL_JOBS[k]['name']}",
+                    value=k,
+                    description=f"{ALL_JOBS[k]['skill_name']} / {ALL_JOBS[k]['support_skill']}"[:100],
+                    emoji=str(ALL_JOBS[k]["emoji"]),
+                )
+                for k in promos
+            ]
+            promo_sel = discord.ui.Select(
+                placeholder="🌟 上級ジョブへ転職する（ジョブLv.10解放！）",
+                options=promo_options,
+                row=1,
+            )
+            promo_sel.callback = self._on_select_job  # type: ignore[method-assign]
+            self.add_item(promo_sel)
+
+    async def _on_select_job(self, interaction: discord.Interaction) -> None:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("本人のみジョブ変更できます。", ephemeral=True)
+            return
+        values = (interaction.data or {}).get("values") if isinstance(interaction.data, dict) else None
+        if not values:
+            await interaction.response.send_message("選択を読み取れませんでした。", ephemeral=True)
+            return
+        await self.cog.handle_job_change(interaction, str(values[0]))
+
+
 class RaidBossView(discord.ui.View):
     """サーバー協力レイドボス戦の操作ボタンビュー。"""
 
@@ -1069,8 +1159,8 @@ class RpgCoopLobbyView(_SafeRpgView):
         job_select = discord.ui.Select(
             placeholder="職業を変更する（参加メンバー用）",
             options=[
-                discord.SelectOption(label=f"{info['name']}", value=key, emoji=str(info["emoji"]))
-                for key, info in RPG_JOBS.items()
+                discord.SelectOption(label=f"{ALL_JOBS[key]['name']}", value=key, emoji=str(ALL_JOBS[key]["emoji"]))
+                for key in BASE_JOB_KEYS
             ],
             row=1,
         )
@@ -1796,14 +1886,24 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
 
         eq_a = self.store.get_equipped(guild.id, challenger.id)
         eq_b = self.store.get_equipped(guild.id, opponent.id)
+        job_a, jxp_a = self.store.get_job(guild.id, challenger.id, species=pet_a.species)
+        job_b, jxp_b = self.store.get_job(guild.id, opponent.id, species=pet_b.species)
+        jlv_a = job_level_progress(jxp_a)[0]
+        jlv_b = job_level_progress(jxp_b)[0]
         bt = is_battle_time(self.store.get_pet_settings(guild.id))
-        result = simulate_pvp_battle(pet_a, pet_b, equip_a=eq_a, equip_b=eq_b)
+        result = simulate_pvp_battle(
+            pet_a, pet_b, equip_a=eq_a, equip_b=eq_b,
+            job_a=job_a, job_lv_a=jlv_a, job_b=job_b, job_lv_b=jlv_b,
+        )
         winner_member = challenger if result.winner_id == challenger.id else opponent
         loser_member = opponent if result.winner_id == challenger.id else challenger
         winner_pet = pet_a if result.winner_id == challenger.id else pet_b
+        loser_pet = pet_b if result.winner_id == challenger.id else pet_a
 
         w_food, w_xp = (3, 3) if bt else (2, 2)
         l_food, l_xp = (2, 2) if bt else (1, 1)
+        w_jxp = 52 if bt else 35
+        l_jxp = 30 if bt else 20
 
         w_updated, w_old, w_new = self.store.apply_adventure_result(
             guild.id,
@@ -1823,6 +1923,8 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             hunger_cost=5,
             battle_loss=1,
         )
+        wj_key, _, wj_old, wj_new = self.store.add_job_xp(guild.id, winner_member.id, w_jxp, species=winner_pet.species)
+        lj_key, _, lj_old, lj_new = self.store.add_job_xp(guild.id, loser_member.id, l_jxp, species=loser_pet.species)
 
         bt_tag = " 🔥【バトルタイム報酬UP中】" if bt else ""
         embed = discord.Embed(
@@ -1830,9 +1932,9 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             description=(
                 f"🏆 勝者: **{winner_member.display_name}** の "
                 f"{winner_pet.species_info['emoji']} **{winner_pet.name}**！\n"
-                f"• 勝利報酬: エサ+{w_food} / 成長+{w_xp}{_level_up_note(w_updated, w_old, w_new)}\n"
+                f"• 勝利報酬: エサ+{w_food} / 成長+{w_xp}{_level_up_note(w_updated, w_old, w_new)}{_job_xp_note(wj_key, w_jxp, wj_old, wj_new)}\n"
                 f"• 参加報酬（{loser_member.display_name}）: エサ+{l_food} / 成長+{l_xp}"
-                f"{_level_up_note(l_updated, l_old, l_new)}"
+                f"{_level_up_note(l_updated, l_old, l_new)}{_job_xp_note(lj_key, l_jxp, lj_old, lj_new)}"
             ),
             color=0xF1C40F,
         )
@@ -1876,6 +1978,8 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             return
         eq_a = self.store.get_equipped(guild.id, challenger.id)
         eq_b = self.store.get_equipped(guild.id, opponent.id)
+        job_a, jxp_a = self.store.get_job(guild.id, challenger.id, species=pet_a.species)
+        job_b, jxp_b = self.store.get_job(guild.id, opponent.id, species=pet_b.species)
         bt = is_battle_time(self.store.get_pet_settings(guild.id))
         session = InteractivePvpSession.create(
             guild.id,
@@ -1888,6 +1992,10 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             pet_b,
             eq_b,
             battle_time=bt,
+            job_a=job_a,
+            job_lv_a=job_level_progress(jxp_a)[0],
+            job_b=job_b,
+            job_lv_b=job_level_progress(jxp_b)[0],
         )
         await interaction.response.edit_message(
             content=f"{challenger.mention} vs {opponent.mention}",
@@ -1907,6 +2015,8 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         loser_member = view.opponent if session.winner_id == view.challenger.id else view.challenger
         w_food, w_xp = (3, 3) if session.battle_time else (2, 2)
         l_food, l_xp = (2, 2) if session.battle_time else (1, 1)
+        w_jxp = 52 if session.battle_time else 35
+        l_jxp = 30 if session.battle_time else 20
 
         w_updated, w_old, w_new = self.store.apply_adventure_result(
             guild.id, winner_member.id, xp_gain=w_xp, food_gain=w_food, energy_cost=8, hunger_cost=5, battle_win=1
@@ -1914,12 +2024,16 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         l_updated, l_old, l_new = self.store.apply_adventure_result(
             guild.id, loser_member.id, xp_gain=l_xp, food_gain=l_food, energy_cost=8, hunger_cost=5, battle_loss=1
         )
+        w_sp = w_updated.species if w_updated else "dog"
+        l_sp = l_updated.species if l_updated else "dog"
+        wj_key, _, wj_old, wj_new = self.store.add_job_xp(guild.id, winner_member.id, w_jxp, species=w_sp)
+        lj_key, _, lj_old, lj_new = self.store.add_job_xp(guild.id, loser_member.id, l_jxp, species=l_sp)
         embed = _interactive_pvp_embed(session)
         embed.add_field(
             name="🎁 対戦報酬",
             value=(
-                f"• 勝利（{winner_member.display_name}）: エサ+{w_food} / 成長+{w_xp}{_level_up_note(w_updated, w_old, w_new)}\n"
-                f"• 参加（{loser_member.display_name}）: エサ+{l_food} / 成長+{l_xp}{_level_up_note(l_updated, l_old, l_new)}"
+                f"• 勝利（{winner_member.display_name}）: エサ+{w_food} / 成長+{w_xp}{_level_up_note(w_updated, w_old, w_new)}{_job_xp_note(wj_key, w_jxp, wj_old, wj_new)}\n"
+                f"• 参加（{loser_member.display_name}）: エサ+{l_food} / 成長+{l_xp}{_level_up_note(l_updated, l_old, l_new)}{_job_xp_note(lj_key, l_jxp, lj_old, lj_new)}"
             ),
             inline=False,
         )
@@ -2100,6 +2214,7 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         self._dungeon_cooldowns[cd_key] = now
 
         equipped = self.store.get_equipped(guild.id, member.id)
+        jkey, jxp = self.store.get_job(guild.id, member.id, species=pet.species)
         session = DungeonExploreSession.create(
             guild.id,
             member.id,
@@ -2107,6 +2222,8 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             difficulty.value,
             equipped_key=equipped,
             battle_time=bt,
+            job_key=jkey,
+            job_level=job_level_progress(jxp)[0],
         )
         await interaction.response.send_message(
             embed=_dungeon_explore_embed(session),
@@ -2136,8 +2253,11 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             info = ITEMS.get(item_key)
             if info:
                 drop_labels.append(f"{info['emoji']} **{info['name']}** ×{qty}")
+        jxp_gain = (68 if session.battle_time else 45) if session.state == "cleared" else (27 if session.battle_time else 18)
+        jkey, _, j_old, j_new = self.store.add_job_xp(guild.id, session.user_id, jxp_gain, species=session.pet.species)
         reward_txt = (
-            f"エサ **+{food_gain}** / 成長 **+{xp_gain}**{_level_up_note(updated, old_lv, new_lv)}\n"
+            f"エサ **+{food_gain}** / 成長 **+{xp_gain}**{_level_up_note(updated, old_lv, new_lv)}"
+            f"{_job_xp_note(jkey, jxp_gain, j_old, j_new)}\n"
             + ("ドロップ: " + "、".join(drop_labels) if drop_labels else "ドロップ: なし")
         )
         await interaction.response.edit_message(
@@ -2261,6 +2381,108 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         await interaction.response.send_message(
             embed=self._build_craft_embed(member, inv),
             view=CraftSelectView(self, member.id, inv),
+            ephemeral=True,
+        )
+
+    def _build_job_embed(self, member: discord.Member, pet: Pet, job_key: str, job_xp: int) -> discord.Embed:
+        jinfo = get_job_info(job_key)
+        jlv, into, need = job_level_progress(job_xp)
+        tier_label = "🌟 上級ジョブ" if int(jinfo["tier"]) == 2 else "⚔️ 初期ジョブ"
+        bar = f"`{stat_bar(into / need * 100)}` **{into}/{need}**" if need else "**MAX**"
+        embed = discord.Embed(
+            title=f"{jinfo['emoji']} {pet.name} のジョブ — {jinfo['name']}（{tier_label}）",
+            description=(
+                f"*{jinfo['flavor']}*\n"
+                f"ジョブLv.**{jlv}**　次まで {bar}\n"
+                f"（プレイヤー戦・ダンジョン・RPGバトルでジョブ経験値が貯まります）"
+            ),
+            color=0xD4AF37 if int(jinfo["tier"]) == 2 else 0x5865F2,
+        )
+        embed.add_field(
+            name="✨ ジョブ専用スキル",
+            value=(
+                f"• 必殺技: **{jinfo['skill_name']}**\n"
+                f"• 支援技: **{jinfo['support_skill']}**"
+            ),
+            inline=False,
+        )
+        embed.add_field(
+            name="📊 ジョブ補正（ジョブLvボーナス含む）",
+            value=(
+                f"HP ×{jinfo['hp_mult']:.2f} ／ 攻撃 ×{jinfo['atk_mult']:.2f} ／ "
+                f"防御 ×{jinfo['def_mult']:.2f} ／ 素早さ ×{jinfo['spd_mult']:.2f} ／ "
+                f"会心 +{int(round(float(jinfo['crit_bonus']) * 100))}%"
+            ),
+            inline=False,
+        )
+        promos = available_promotions(job_key, jlv)
+        if int(jinfo["tier"]) == 1:
+            if promos:
+                p_lines = [
+                    f"• {ALL_JOBS[k]['emoji']} **{ALL_JOBS[k]['name']}**（{ALL_JOBS[k]['skill_name']} ／ {ALL_JOBS[k]['support_skill']}）"
+                    for k in promos
+                ]
+                embed.add_field(
+                    name="🌟 上級ジョブへ転職可能！（下のメニューから選択）",
+                    value="\n".join(p_lines),
+                    inline=False,
+                )
+            else:
+                p_keys = list(jinfo["promotions"])  # type: ignore[arg-type]
+                p_names = " / ".join(f"{ALL_JOBS[k]['emoji']}{ALL_JOBS[k]['name']}" for k in p_keys)
+                embed.add_field(
+                    name=f"🔒 上級ジョブ解放条件（ジョブLv.{PROMOTION_LEVEL}）",
+                    value=f"あと **Lv.{PROMOTION_LEVEL - jlv}** 上げると {p_names} へ転職できます！",
+                    inline=False,
+                )
+        return embed
+
+    async def handle_job_change(self, interaction: discord.Interaction, target_job_key: str) -> None:
+        ctx = self._require_guild_member(interaction)
+        if ctx is None:
+            await interaction.response.send_message("サーバー内でのみ使えます。", ephemeral=True)
+            return
+        guild, member = ctx
+        pet = self.store.get(guild.id, member.id)
+        if pet is None:
+            await interaction.response.send_message("先に `/pet menu` でペットを迎えてください。", ephemeral=True)
+            return
+        cur_key, cur_xp = self.store.get_job(guild.id, member.id, species=pet.species)
+        cur_lv = job_level_progress(cur_xp)[0]
+        target_info = get_job_info(target_job_key)
+        if int(target_info["tier"]) == 2 and cur_lv < PROMOTION_LEVEL:
+            await interaction.response.send_message(
+                f"🔒 上級ジョブへ転職するには **ジョブLv.{PROMOTION_LEVEL}** が必要です（現在 Lv.{cur_lv}）。",
+                ephemeral=True,
+            )
+            return
+        new_key, new_xp = self.store.set_job(guild.id, member.id, target_job_key)
+        new_lv = job_level_progress(new_xp)[0]
+        jinfo = get_job_info(new_key)
+        prefix = "🌟 **上級ジョブへ転職しました！**" if int(jinfo["tier"]) == 2 else "✅ **ジョブを変更しました！**"
+        await interaction.response.edit_message(
+            content=f"{prefix} {pet.name} は {jinfo['emoji']} **{jinfo['name']}**（Lv.{new_lv}）になりました！",
+            embed=self._build_job_embed(member, pet, new_key, new_xp),
+            view=PetJobView(self, member.id, new_key, new_lv),
+        )
+
+    @app_commands.command(name="job", description="ペットのジョブ確認・変更・上級ジョブへの転職を行います")
+    @app_commands.guild_only()
+    async def job(self, interaction: discord.Interaction) -> None:
+        ctx = self._require_guild_member(interaction)
+        if ctx is None:
+            await interaction.response.send_message("サーバー内でのみ使えます。", ephemeral=True)
+            return
+        guild, member = ctx
+        pet = self.store.get(guild.id, member.id)
+        if pet is None:
+            await interaction.response.send_message("先に `/pet menu` でペットを迎えてください。", ephemeral=True)
+            return
+        jkey, jxp = self.store.get_job(guild.id, member.id, species=pet.species)
+        jlv = job_level_progress(jxp)[0]
+        await interaction.response.send_message(
+            embed=self._build_job_embed(member, pet, jkey, jxp),
+            view=PetJobView(self, member.id, jkey, jlv),
             ephemeral=True,
         )
 
@@ -2702,11 +2924,17 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             return
 
         equipped = self.store.get_equipped(guild.id, target.id)
-        stats = compute_combat_stats(pet, equipped)
+        jkey, jxp = self.store.get_job(guild.id, target.id, species=pet.species)
+        jlv = job_level_progress(jxp)[0]
+        jinfo = get_job_info(jkey)
+        stats = compute_combat_stats(pet, equipped, job_key=jkey, job_level=jlv)
         rec = self.store.get_record(guild.id, target.id)
         embed = discord.Embed(
             title=f"{pet.species_info['emoji']} {pet.name} の戦闘ステータス＆戦績",
-            description=f"{target.mention} の相棒　／　**Lv.{pet.level} {stats.stage_name}**",
+            description=(
+                f"{target.mention} の相棒　／　**Lv.{pet.level} {stats.stage_name}**\n"
+                f"ジョブ: {jinfo['emoji']} **{jinfo['name']}**（ジョブLv.**{jlv}**）"
+            ),
             color=0xD4AF37,
         )
         embed.add_field(
@@ -2767,8 +2995,9 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             self.store.add_item(guild.id, m.user_id, str(drop_key), 1)
             drop_info = ITEMS.get(str(drop_key))
             drop_name = f"{drop_info['emoji']} {drop_info['name']}" if drop_info else str(drop_key)
+            jkey, _, j_old, j_new = self.store.add_job_xp(guild.id, m.user_id, 50, species=m.species)
             lines.append(
-                f"• <@{m.user_id}>（**{m.pet_name}**）: 成長+{reward_xp} / エサ+{reward_food} / {drop_name}（総ダメ {m.total_damage:,}）"
+                f"• <@{m.user_id}>（**{m.pet_name}**）: 成長+{reward_xp} / エサ+{reward_food} / {drop_name}{_job_xp_note(jkey, 50, j_old, j_new)}（総ダメ {m.total_damage:,}）"
             )
             if updated_pet is not None:
                 member = guild.get_member(m.user_id)
@@ -2803,7 +3032,8 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             return
 
         equip = self.store.get_equipped(guild.id, member.id)
-        pm = build_party_member(member.id, member.display_name, pet, equip_key=equip)
+        jkey, jxp = self.store.get_job(guild.id, member.id, species=pet.species)
+        pm = build_party_member(member.id, member.display_name, pet, equip_key=equip, job_key=jkey, job_level=job_level_progress(jxp)[0])
         session.party.append(pm)
         session.last_messages = (
             f"{pm.pet_name}（{pm.job_name} / Lv.{pm.level}）が パーティに くわわった！",
@@ -3044,7 +3274,13 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         boss_key = boss.value if boss else "solo_trial"
         boss_info = RPG_BOSSES[boss_key]
         equip = self.store.get_equipped(guild.id, member.id)
-        pm = build_party_member(member.id, member.display_name, pet, equip_key=equip, job_key=job.value if job else None)
+        saved_jkey, saved_jxp = self.store.get_job(guild.id, member.id, species=pet.species)
+        pm = build_party_member(
+            member.id, member.display_name, pet,
+            equip_key=equip,
+            job_key=job.value if job else saved_jkey,
+            job_level=job_level_progress(saved_jxp)[0],
+        )
         intro = boss_info["intro"]
         session = RpgBattleSession(
             guild_id=guild.id,
@@ -3105,7 +3341,13 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         boss_key = boss.value if boss else "coop_final"
         boss_info = RPG_BOSSES[boss_key]
         equip = self.store.get_equipped(guild.id, member.id)
-        pm = build_party_member(member.id, member.display_name, pet, equip_key=equip, job_key=job.value if job else None)
+        saved_jkey, saved_jxp = self.store.get_job(guild.id, member.id, species=pet.species)
+        pm = build_party_member(
+            member.id, member.display_name, pet,
+            equip_key=equip,
+            job_key=job.value if job else saved_jkey,
+            job_level=job_level_progress(saved_jxp)[0],
+        )
         session = RpgBattleSession(
             guild_id=guild.id,
             channel_id=ch_id,

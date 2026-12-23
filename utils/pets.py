@@ -141,6 +141,13 @@ CREATE TABLE IF NOT EXISTS pet_equipment (
     equip_key TEXT,
     PRIMARY KEY (guild_id, user_id)
 );
+CREATE TABLE IF NOT EXISTS pet_jobs (
+    guild_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    job_key TEXT NOT NULL DEFAULT 'hero',
+    job_xp INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (guild_id, user_id)
+);
 CREATE TABLE IF NOT EXISTS pet_settings (
     guild_id INTEGER PRIMARY KEY,
     battle_start_hour INTEGER,
@@ -947,6 +954,71 @@ class PetStore:
                 (guild_id, user_id),
             ).fetchone()
         return str(row[0]) if row and row[0] else None
+
+    def get_job(self, guild_id: int, user_id: int, *, species: str = "dog") -> tuple[str, int]:
+        """(job_key, job_xp) を返す。未登録時は種族の初期ジョブ・XP 0 を返す。"""
+        from utils.pet_jobs import ALL_JOBS, default_job_for_species
+
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT job_key, job_xp FROM pet_jobs WHERE guild_id = ? AND user_id = ?",
+                (guild_id, user_id),
+            ).fetchone()
+        if row is None or str(row[0]) not in ALL_JOBS:
+            return default_job_for_species(species), 0
+        return str(row[0]), max(0, int(row[1]))
+
+    def set_job(self, guild_id: int, user_id: int, job_key: str) -> tuple[str, int]:
+        """ジョブを変更・転職する（ジョブ経験値は引き継ぐ）。"""
+        from utils.pet_jobs import ALL_JOBS
+
+        key = job_key if job_key in ALL_JOBS else "hero"
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT job_xp FROM pet_jobs WHERE guild_id = ? AND user_id = ?",
+                (guild_id, user_id),
+            ).fetchone()
+            xp = max(0, int(row[0])) if row else 0
+            self._conn.execute(
+                """
+                INSERT INTO pet_jobs (guild_id, user_id, job_key, job_xp)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(guild_id, user_id) DO UPDATE SET
+                    job_key = excluded.job_key
+                """,
+                (guild_id, user_id, key, xp),
+            )
+            self._conn.commit()
+        return key, xp
+
+    def add_job_xp(
+        self,
+        guild_id: int,
+        user_id: int,
+        amount: int,
+        *,
+        species: str = "dog",
+    ) -> tuple[str, int, int, int]:
+        """ジョブ経験値を加算し、(job_key, new_xp, old_lv, new_lv) を返す。"""
+        from utils.pet_jobs import job_level_progress
+
+        gain = max(0, int(amount))
+        job_key, old_xp = self.get_job(guild_id, user_id, species=species)
+        old_lv = job_level_progress(old_xp)[0]
+        new_xp = old_xp + gain
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO pet_jobs (guild_id, user_id, job_key, job_xp)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(guild_id, user_id) DO UPDATE SET
+                    job_xp = excluded.job_xp
+                """,
+                (guild_id, user_id, job_key, new_xp),
+            )
+            self._conn.commit()
+        new_lv = job_level_progress(new_xp)[0]
+        return job_key, new_xp, old_lv, new_lv
 
     def get_pet_settings(self, guild_id: int) -> PetGuildSettings:
         with self._lock:

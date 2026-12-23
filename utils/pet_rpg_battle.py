@@ -12,6 +12,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageSequence
 
 from utils.pet_adventure import compute_combat_stats
+from utils.pet_jobs import ALL_JOBS, SPECIES_DEFAULT_JOB
 from utils.pets import Pet
 
 BATTLE_ASSET_DIR = Path(__file__).resolve().parent.parent / "assets" / "battle"
@@ -22,67 +23,8 @@ FONT_BOLD_PATH = Path(r"C:\Windows\Fonts\YuGothB.ttc")
 W, H = 1280, 720
 NAVY = (15, 20, 52)
 
-# 職業定義（ファンタジー技名）
-RPG_JOBS: dict[str, dict[str, object]] = {
-    "hero": {
-        "name": "勇者",
-        "emoji": "⚔️",
-        "hp_mult": 1.15,
-        "mp_base": 120,
-        "atk_mult": 1.15,
-        "def_mult": 1.08,
-        "spells": [
-            {"key": "luminous_blade", "name": "星天斬・ルミナスブレイド", "mp": 24, "kind": "dmg", "power": 2.15, "desc": "星光を纏う聖剣で敵を切り裂く特大斬撃"},
-            {"key": "lumiere_heal", "name": "聖光の癒やし・ルミエール", "mp": 14, "kind": "heal_self", "power": 0.45, "desc": "聖なる光で自分のHPを大きく回復"},
-        ],
-    },
-    "warrior": {
-        "name": "戦士",
-        "emoji": "🛡️",
-        "hp_mult": 1.35,
-        "mp_base": 96,
-        "atk_mult": 1.20,
-        "def_mult": 1.25,
-        "spells": [
-            {"key": "fenrir_fang", "name": "蒼狼覇撃・フェンリルファング", "mp": 18, "kind": "dmg", "power": 2.0, "desc": "蒼き闘気を爆発させる渾身の一撃"},
-            {"key": "aegis_wall", "name": "聖盾結界・イージスウォール", "mp": 12, "kind": "buff_def", "power": 0.35, "desc": "2ターン味方全体の被ダメを大幅軽減"},
-        ],
-    },
-    "priest": {
-        "name": "僧侶",
-        "emoji": "✨",
-        "hp_mult": 1.00,
-        "mp_base": 210,
-        "atk_mult": 0.90,
-        "def_mult": 1.05,
-        "spells": [
-            {"key": "celestial_heal", "name": "星導の福音・セレスティアルヒール", "mp": 22, "kind": "heal_all", "power": 0.42, "desc": "黄金の聖域で味方全員のHPを大回復"},
-            {"key": "seraphim_ray", "name": "天界裁光・セラフィムレイ", "mp": 18, "kind": "dmg", "power": 1.85, "desc": "天より降り注ぐ聖光で敵を浄化"},
-        ],
-    },
-    "mage": {
-        "name": "魔法使い",
-        "emoji": "🔮",
-        "hp_mult": 0.92,
-        "mp_base": 240,
-        "atk_mult": 1.28,
-        "def_mult": 0.92,
-        "spells": [
-            {"key": "astral_meteor", "name": "紅蓮星雨・アストラルメテオ", "mp": 28, "kind": "dmg", "power": 2.45, "desc": "無数の星屑と紅蓮の魔力を降り注ぐ極大魔法"},
-            {"key": "arcana_boost", "name": "星辰覚醒・アルカナブースト", "mp": 16, "kind": "buff_atk", "power": 0.30, "desc": "2ターン味方全体の攻撃力を大幅強化"},
-        ],
-    },
-}
-
-SPECIES_DEFAULT_JOB: dict[str, str] = {
-    "dog": "hero",
-    "cat": "warrior",
-    "owl": "priest",
-    "fox": "mage",
-    "dragon": "hero",
-    "unicorn": "priest",
-    "phoenix": "mage",
-}
+# 初期4ジョブ＋上級8ジョブを共通利用
+RPG_JOBS: dict[str, dict[str, object]] = ALL_JOBS
 
 # さくせん定義
 RPG_TACTICS: dict[str, dict[str, str]] = {
@@ -202,10 +144,11 @@ def build_party_member(
     *,
     equip_key: str | None = None,
     job_key: str | None = None,
+    job_level: int = 1,
 ) -> RpgPartyMember:
     jkey = job_key if job_key in RPG_JOBS else SPECIES_DEFAULT_JOB.get(pet.species, "hero")
     job = RPG_JOBS[jkey]
-    stats = compute_combat_stats(pet, equipped_key=equip_key)
+    stats = compute_combat_stats(pet, equipped_key=equip_key, job_key=jkey, job_level=job_level)
     max_hp = int(round((stats.max_hp * 2.1 + pet.level * 2.4) * float(job["hp_mult"])))
     max_mp = int(round(int(job["mp_base"]) + pet.level * 1.4))
     atk = int(round((stats.atk * 2.8 + pet.level * 1.8) * float(job["atk_mult"])))

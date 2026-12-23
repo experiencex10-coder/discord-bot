@@ -386,8 +386,16 @@ class CombatStats:
     job_name: str = "勇者"
 
 
-def compute_combat_stats(pet: Pet, equipped_key: str | None = None) -> CombatStats:
-    """ペットのレベル・進化段階・種族・愛着度・装備から戦闘ステータスを算出する。"""
+def compute_combat_stats(
+    pet: Pet,
+    equipped_key: str | None = None,
+    *,
+    job_key: str | None = None,
+    job_level: int = 1,
+) -> CombatStats:
+    """ペットのレベル・進化段階・種族・ジョブ・愛着度・装備から戦闘ステータスを算出する。"""
+    from utils.pet_jobs import ALL_JOBS, get_job_info
+
     spec = SPECIES_COMBAT.get(pet.species, SPECIES_COMBAT["dog"])
     lv = pet.level
     stage = evolution_stage(lv)
@@ -395,12 +403,21 @@ def compute_combat_stats(pet: Pet, equipped_key: str | None = None) -> CombatSta
     bond_mult = 1.0 + (max(0.0, min(100.0, pet.happiness)) / 100.0) * 0.15
     cond_mult = 0.88 if (pet.hunger < 15 or pet.energy < 15) else 1.0
 
-    total_mult = stage_mult * bond_mult * cond_mult
-    max_hp = int(round((110 + lv * 14) * spec["hp_mult"] * total_mult))
-    atk = int(round((22 + lv * 3.4) * spec["atk_mult"] * total_mult))
-    defense = int(round((10 + lv * 1.8) * spec["def_mult"] * total_mult))
-    spd = int(round((16 + lv * 1.4) * spec["spd_mult"] * stage_mult))
-    crit_rate = 0.08 + spec["crit_bonus"] + (pet.happiness / 100.0) * 0.08
+    jlv = max(1, int(job_level))
+    job_lv_mult = 1.0 + (jlv - 1) * 0.025
+    jinfo = get_job_info(job_key) if (job_key and job_key in ALL_JOBS) else None
+
+    total_mult = stage_mult * bond_mult * cond_mult * job_lv_mult
+    hp_m = spec["hp_mult"] * (float(jinfo["hp_mult"]) if jinfo else 1.0)
+    atk_m = spec["atk_mult"] * (float(jinfo["atk_mult"]) if jinfo else 1.0)
+    def_m = spec["def_mult"] * (float(jinfo["def_mult"]) if jinfo else 1.0)
+    spd_m = spec["spd_mult"] * (float(jinfo["spd_mult"]) if jinfo else 1.0)
+
+    max_hp = int(round((110 + lv * 14) * hp_m * total_mult))
+    atk = int(round((22 + lv * 3.4) * atk_m * total_mult))
+    defense = int(round((10 + lv * 1.8) * def_m * total_mult))
+    spd = int(round((16 + lv * 1.4) * spd_m * stage_mult))
+    crit_rate = 0.08 + spec["crit_bonus"] + (float(jinfo["crit_bonus"]) if jinfo else 0.0) + (pet.happiness / 100.0) * 0.08
 
     equip_label = "なし"
     if equipped_key and equipped_key in ITEMS and ITEMS[equipped_key]["kind"] == "equip":
@@ -417,13 +434,13 @@ def compute_combat_stats(pet: Pet, equipped_key: str | None = None) -> CombatSta
         atk=max(10, atk),
         defense=max(5, defense),
         spd=max(8, spd),
-        crit_rate=min(0.55, crit_rate),
-        skill_name=str(spec["skill_name"]),
-        skill_emoji=str(spec["skill_emoji"]),
+        crit_rate=min(0.60, crit_rate),
+        skill_name=str(jinfo["skill_name"]) if jinfo else str(spec["skill_name"]),
+        skill_emoji=str(jinfo["emoji"]) if jinfo else str(spec["skill_emoji"]),
         stage_name=growth_stage(lv, pet.species),
         equip_label=equip_label,
-        support_skill_name=str(spec.get("support_skill", "聖光の癒やし・ルミエール")),
-        job_name=str(spec.get("job_name", "勇者")),
+        support_skill_name=str(jinfo["support_skill"]) if jinfo else str(spec.get("support_skill", "聖光の癒やし・ルミエール")),
+        job_name=str(jinfo["name"]) if jinfo else str(spec.get("job_name", "勇者")),
     )
 
 
@@ -465,10 +482,14 @@ def simulate_pvp_battle(
     *,
     equip_a: str | None = None,
     equip_b: str | None = None,
+    job_a: str | None = None,
+    job_lv_a: int = 1,
+    job_b: str | None = None,
+    job_lv_b: int = 1,
 ) -> PvpBattleResult:
     """2匹のペットによるターン制オートバトルを実行する。"""
-    sa = compute_combat_stats(pet_a, equip_a)
-    sb = compute_combat_stats(pet_b, equip_b)
+    sa = compute_combat_stats(pet_a, equip_a, job_key=job_a, job_level=job_lv_a)
+    sb = compute_combat_stats(pet_b, equip_b, job_key=job_b, job_level=job_lv_b)
     hp_a = sa.max_hp
     hp_b = sb.max_hp
     logs: list[str] = []

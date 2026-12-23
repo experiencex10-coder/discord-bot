@@ -70,9 +70,13 @@ class InteractivePvpSession:
         equip_b: str | None,
         *,
         battle_time: bool = False,
+        job_a: str | None = None,
+        job_lv_a: int = 1,
+        job_b: str | None = None,
+        job_lv_b: int = 1,
     ) -> InteractivePvpSession:
-        sa = compute_combat_stats(pet_a, equipped_key=equip_a)
-        sb = compute_combat_stats(pet_b, equipped_key=equip_b)
+        sa = compute_combat_stats(pet_a, equipped_key=equip_a, job_key=job_a, job_level=job_lv_a)
+        sb = compute_combat_stats(pet_b, equipped_key=equip_b, job_key=job_b, job_level=job_lv_b)
         hp_a = int(round(sa.max_hp * 1.45))
         hp_b = int(round(sb.max_hp * 1.45))
         fa = PvpFighter(challenger_id, challenger_name, pet_a, sa, hp_a, hp_a)
@@ -278,8 +282,10 @@ class DungeonExploreSession:
         *,
         equipped_key: str | None = None,
         battle_time: bool = False,
+        job_key: str | None = None,
+        job_level: int = 1,
     ) -> DungeonExploreSession:
-        stats = compute_combat_stats(pet, equipped_key=equipped_key)
+        stats = compute_combat_stats(pet, equipped_key=equipped_key, job_key=job_key, job_level=job_level)
         max_hp = int(round(stats.max_hp * 1.4))
         s = cls(
             guild_id=guild_id,
