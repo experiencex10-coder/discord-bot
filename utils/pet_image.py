@@ -352,6 +352,18 @@ def render_pet_gif(species: str, level: int, *, mood: str = "ごきげん") -> b
             fill=(5, 10, 26, 155),
         )
 
+        # 進化段階ごとの背面オーラ（Lv.20第2形態＝蒼銀、Lv.50最終形態＝黄金で進化の違いを明確化）
+        if stage >= 2:
+            aura_r = int(size * (0.44 if stage == 2 else 0.50))
+            aura_col = (120, 200, 255, 62) if stage == 2 else (255, 215, 100, 78)
+            acx = cx_base + dx
+            acy = ground_y - size // 2 + dy
+            draw.ellipse(
+                (acx - aura_r, acy - aura_r, acx + aura_r, acy + aura_r),
+                outline=aura_col,
+                width=4 if stage == 2 else 6,
+            )
+
         new_w = max(16, int(round(size * sx)))
         new_h = max(16, int(round(size * sy)))
         morphed = base_sprite.resize((new_w, new_h), Image.Resampling.NEAREST)
@@ -396,9 +408,10 @@ def render_pet_gif(species: str, level: int, *, mood: str = "ごきげん") -> b
             draw.line((sp_x - r, sp_y, sp_x + r, sp_y), fill=(255, 236, 170, 185), width=1)
             draw.line((sp_x, sp_y - r, sp_x, sp_y + r), fill=(255, 236, 170, 185), width=1)
 
+        stage_stars = "★" * stage
         draw.text(
             (cx_base, height - 18),
-            f"Lv.{pet_level} {form}",
+            f"{stage_stars} Lv.{pet_level} {form}",
             font=font,
             fill=(255, 236, 196, 255),
             anchor="mm",

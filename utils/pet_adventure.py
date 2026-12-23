@@ -14,44 +14,44 @@ JST = timezone(timedelta(hours=9))
 # 種族ごとのステータス倍率と固有必殺技（スカウト限定種族も含む）
 SPECIES_COMBAT: dict[str, dict] = {
     "dog": {
-        "hp_mult": 1.18,
+        "hp_mult": 1.06,
         "atk_mult": 1.00,
-        "def_mult": 1.10,
-        "spd_mult": 0.96,
-        "crit_bonus": 0.03,
+        "def_mult": 1.04,
+        "spd_mult": 0.99,
+        "crit_bonus": 0.04,
         "job_name": "勇者",
         "skill_name": "星天斬・ルミナスブレイド",
         "support_skill": "聖光の癒やし・ルミエール",
         "skill_emoji": "⚔️",
     },
     "cat": {
-        "hp_mult": 0.92,
-        "atk_mult": 1.08,
-        "def_mult": 0.92,
-        "spd_mult": 1.22,
-        "crit_bonus": 0.12,
+        "hp_mult": 0.97,
+        "atk_mult": 1.06,
+        "def_mult": 0.96,
+        "spd_mult": 1.12,
+        "crit_bonus": 0.08,
         "job_name": "戦士",
         "skill_name": "蒼狼覇撃・フェンリルファング",
         "support_skill": "聖盾結界・イージスウォール",
         "skill_emoji": "🛡️",
     },
     "fox": {
-        "hp_mult": 0.96,
-        "atk_mult": 1.22,
-        "def_mult": 0.94,
-        "spd_mult": 1.08,
-        "crit_bonus": 0.08,
+        "hp_mult": 0.98,
+        "atk_mult": 1.08,
+        "def_mult": 0.95,
+        "spd_mult": 1.06,
+        "crit_bonus": 0.06,
         "job_name": "魔法使い",
         "skill_name": "紅蓮星雨・アストラルメテオ",
         "support_skill": "星辰覚醒・アルカナブースト",
         "skill_emoji": "🔮",
     },
     "owl": {
-        "hp_mult": 1.08,
-        "atk_mult": 1.02,
-        "def_mult": 1.18,
-        "spd_mult": 1.00,
-        "crit_bonus": 0.06,
+        "hp_mult": 1.03,
+        "atk_mult": 0.97,
+        "def_mult": 1.06,
+        "spd_mult": 0.98,
+        "crit_bonus": 0.04,
         "job_name": "僧侶",
         "skill_name": "天界裁光・セラフィムレイ",
         "support_skill": "星導の福音・セレスティアルヒール",
@@ -496,7 +496,8 @@ def simulate_pvp_battle(
 
     turn = 0
     for turn in range(1, 16):
-        if sa.spd > sb.spd or (sa.spd == sb.spd and random.random() < 0.5):
+        # 素早さに応じた確率先制（毎回完全固定にならず逆転要素を残す）
+        if sa.spd * random.uniform(0.85, 1.15) >= sb.spd * random.uniform(0.85, 1.15):
             order = [("a", pet_a, sa), ("b", pet_b, sb)]
         else:
             order = [("b", pet_b, sb), ("a", pet_a, sa)]
@@ -511,6 +512,15 @@ def simulate_pvp_battle(
             mult = 1.55 if use_skill else 1.0
             dmg, is_crit = _calc_damage(s_atk.atk, s_def.defense, s_atk.crit_rate, multiplier=mult)
 
+            heal_note = ""
+            if use_skill and s_atk.job_name in ("僧侶", "天界の大司教", "星詠みの賢者", "月光の騎士王"):
+                heal = max(12, int(round(s_atk.max_hp * 0.07)))
+                if side == "a":
+                    hp_a = min(sa.max_hp, hp_a + heal)
+                else:
+                    hp_b = min(sb.max_hp, hp_b + heal)
+                heal_note = f"（聖光回復+{heal}）"
+
             if side == "a":
                 hp_b = max(0, hp_b - dmg)
                 rem = hp_b
@@ -522,7 +532,7 @@ def simulate_pvp_battle(
             if use_skill:
                 logs.append(
                     f"T{turn}: {s_atk.skill_emoji} **{attacker.name}** の『{s_atk.skill_name}』！"
-                    f" **{defender.name}** に **{dmg}** ダメージ{crit_tag}（残HP {rem}）"
+                    f" **{defender.name}** に **{dmg}** ダメージ{crit_tag}{heal_note}（残HP {rem}）"
                 )
             else:
                 logs.append(

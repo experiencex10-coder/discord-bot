@@ -141,10 +141,19 @@ def _food_line(pet: Pet) -> str:
     return f"エサ: **{pet.food}** / {FOOD_MAX}　VC **{minutes}/{need}分** で次のエサ"
 
 
+def pet_gif_filename(pet: Pet) -> str:
+    """進化段階・レベル・気分ごとに一意なファイル名を返し、Discordの古い画像キャッシュを防ぐ。"""
+    species = pet.species if (pet.species in SPECIES or pet.species in SPECIAL_SPECIES) else "dog"
+    stage = evolution_stage(pet.level)
+    mood_code = abs(hash(mood_text(pet))) % 1000
+    return f"pet_{species}_s{stage}_lv{pet.level}_{mood_code}.gif"
+
+
 def pet_embed(owner: discord.abc.User, pet: Pet) -> discord.Embed:
     info = pet.species_info
     level, into, need = level_progress(pet.xp)
     stage = growth_stage(level, pet.species)
+    fname = pet_gif_filename(pet)
     embed = discord.Embed(
         title=f"{info['emoji']} {pet.name}",
         description=(
@@ -172,7 +181,7 @@ def pet_embed(owner: discord.abc.User, pet: Pet) -> discord.Embed:
         ),
         inline=False,
     )
-    embed.set_image(url="attachment://pet.gif")
+    embed.set_image(url=f"attachment://{fname}")
     embed.set_footer(text="このパネルは本人だけが見られます。時間とともに、おなかや元気は少しずつ減ります")
     return embed
 
@@ -181,6 +190,7 @@ def pet_status_embed(owner: discord.abc.User, pet: Pet) -> discord.Embed:
     info = pet.species_info
     level, into, need = level_progress(pet.xp)
     stage = growth_stage(level, pet.species)
+    fname = pet_gif_filename(pet)
     affection = int(round(pet.happiness))
     if need:
         level_line = f"**Lv.{level}**　**{stage}**　次まで **{into}/{need}**"
@@ -202,7 +212,7 @@ def pet_status_embed(owner: discord.abc.User, pet: Pet) -> discord.Embed:
         value=f"**Lv.{level} {stage}**",
         inline=False,
     )
-    embed.set_image(url="attachment://pet.gif")
+    embed.set_image(url=f"attachment://{fname}")
     embed.set_footer(text="愛着度は、愛でると上がります")
     return embed
 
@@ -210,7 +220,7 @@ def pet_status_embed(owner: discord.abc.User, pet: Pet) -> discord.Embed:
 def pet_file(pet: Pet) -> discord.File:
     species = pet.species if (pet.species in SPECIES or pet.species in SPECIAL_SPECIES) else "dog"
     gif_bytes = render_pet_gif(species, pet.level, mood=mood_text(pet))
-    return discord.File(io.BytesIO(gif_bytes), filename="pet.gif")
+    return discord.File(io.BytesIO(gif_bytes), filename=pet_gif_filename(pet))
 
 
 def select_panel_embed() -> discord.Embed:
@@ -1820,8 +1830,15 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         new_lv: int,
         fallback_channel: discord.abc.Messageable | None = None,
     ) -> None:
-        """最終進化（Lv.50 / Stage 3）到達時に記念イラストカードを自動生成・贈呈する。"""
-        if pet is None or evolution_stage(new_lv) != 3 or evolution_stage(old_lv) >= 3:
+        """レベルアップ・進化時に個人パネルを自動更新し、最終進化（Lv.50）到達時は記念カードを贈呈する。"""
+        if pet is None:
+            return
+        if new_lv > old_lv:
+            try:
+                await self.refresh_owner_panel(guild, member, pet)
+            except Exception:
+                logger.warning("レベルアップ後のペットパネル更新に失敗しました: user=%s", member.id, exc_info=True)
+        if evolution_stage(new_lv) != 3 or evolution_stage(old_lv) >= 3:
             return
         settings = self.store.get_pet_settings(guild.id)
         target_ch: discord.abc.Messageable | None = None
