@@ -413,3 +413,42 @@ def remove_ticket(guild_id: int, channel_id: int) -> None:
         guild_conf["tickets"] = tickets
         data[key] = guild_conf
         _save_all(data)
+
+
+def save_recruit_post_panel(
+    guild_id: int,
+    panel_id: str,
+    *,
+    female_recruit_channel_id: int,
+    male_recruit_channel_id: int,
+    male_role_id: int | None = None,
+    female_role_id: int | None = None,
+    other_channel_id: int | None = None,
+    log_channel_id: int | None = None,
+) -> None:
+    data = _load_all()
+    key = str(guild_id)
+    guild_conf = data.get(key, {})
+    panels = guild_conf.get("recruit_post_panels", {})
+    if not isinstance(panels, dict):
+        panels = {}
+    panels[panel_id] = {
+        "female_recruit_channel_id": int(female_recruit_channel_id),
+        "male_recruit_channel_id": int(male_recruit_channel_id),
+        "male_role_id": int(male_role_id) if male_role_id else None,
+        "female_role_id": int(female_role_id) if female_role_id else None,
+        "other_channel_id": int(other_channel_id) if other_channel_id else None,
+        "log_channel_id": int(log_channel_id) if log_channel_id else None,
+    }
+    guild_conf["recruit_post_panels"] = panels
+    data[key] = guild_conf
+    _save_all(data)
+
+
+def get_recruit_post_panel(guild_id: int, panel_id: str) -> dict[str, Any] | None:
+    guild_conf = get_guild_config(guild_id)
+    panels = guild_conf.get("recruit_post_panels", {})
+    if not isinstance(panels, dict):
+        return None
+    panel = panels.get(panel_id)
+    return panel if isinstance(panel, dict) else None
