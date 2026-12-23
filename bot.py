@@ -37,6 +37,15 @@ EXTENSIONS = (
     "cogs.myroom",
     "cogs.recruit_post",
     "cogs.minecraft",
+    "cogs.daily",
+    "cogs.topic",
+    "cogs.achievements",
+    "cogs.fishing",
+    "cogs.farm",
+    "cogs.casino",
+    "cogs.party_games",
+    "cogs.room_social",
+    "cogs.trade",
 )
 
 
