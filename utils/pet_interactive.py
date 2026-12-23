@@ -20,9 +20,16 @@ from utils.pets import Pet
 PVP_MOVES: dict[str, dict[str, str]] = {
     "attack": {"name": "たたかう", "emoji": "⚔️", "hint": "SP+35 / かいひに強い・ぼうぎょに弱い"},
     "special": {"name": "ひっさつ", "emoji": "✨", "hint": "SP50消費 / ぼうぎょ貫通・かいひに弱い"},
-    "guard": {"name": "ぼうぎょ", "emoji": "🛡️", "hint": "SP+25 / たたかうを弾いて反撃・ひっさつに弱い"},
+    "guard": {"name": "ぼうぎょ", "emoji": "🛡️", "hint": "SP+25 / 支援技発動＆反撃・ひっさつに弱い"},
     "evade": {"name": "かいひ", "emoji": "💨", "hint": "SP+20 / ひっさつを完全回避＆反撃・たたかうに弱い"},
 }
+
+DUNGEON_BOSS_SKILLS: tuple[str, ...] = (
+    "カレイドスコープ・フォース",
+    "星屑の終焉・エクリプスノヴァ",
+    "時空断絶・クロノスブレイド",
+    "創世の審判・ジェネシスレイ",
+)
 
 
 @dataclass
@@ -140,8 +147,11 @@ class InteractivePvpSession:
                     counter, _ = self._base_dmg(def_f, atk_f, 0.72)
                     def_f.hp = max(0, def_f.hp - dmg)
                     atk_f.hp = max(0, atk_f.hp - counter)
+                    sup = def_f.stats.support_skill_name
+                    heal_bonus = max(8, int(round(def_f.max_hp * 0.06)))
+                    def_f.hp = min(def_f.max_hp, def_f.hp + heal_bonus)
                     logs.append(
-                        f"🛡️ **読み勝ち！** {def_f.pet.name} が攻撃を弾き（-{dmg}）、鋭いカウンターで **{counter}** ダメージ！"
+                        f"🛡️ **読み勝ち！** {def_f.pet.name} の『**{sup}**』で攻撃を弾き（-{dmg}/回復+{heal_bonus}）、反撃で **{counter}** ダメージ！"
                     )
                 elif def_m == "evade":
                     dmg, crit = self._base_dmg(atk_f, def_f, 1.35)
@@ -176,7 +186,16 @@ class InteractivePvpSession:
                     logs.append(f"{sk_emoji} {atk_f.pet.name} の必殺技『{sk_name}』！ {tag}**{dmg}** 大ダメージ！")
 
         if ma in ("guard", "evade") and mb in ("guard", "evade"):
-            logs.append("👀 お互いに様子をうかがい、必殺ゲージ（SP）を溜めた！")
+            extra = []
+            for f, mv in ((a, ma), (b, mb)):
+                if mv == "guard":
+                    heal = max(10, int(round(f.max_hp * 0.08)))
+                    f.hp = min(f.max_hp, f.hp + heal)
+                    extra.append(f"{f.pet.name}は『{f.stats.support_skill_name}』（HP+{heal}）")
+            if extra:
+                logs.append("✨ " + " ／ ".join(extra) + " を発動し、SPを溜めた！")
+            else:
+                logs.append("👀 お互いに様子をうかがい、必殺ゲージ（SP）を溜めた！")
 
         # 決着判定
         if a.hp <= 0 and b.hp <= 0:
@@ -414,9 +433,14 @@ class DungeonExploreSession:
         elif action == "guard":
             guarding = True
             self.sp = min(100, self.sp + 35)
-            heal = max(10, int(round(self.max_hp * 0.10)))
+            sup = self.stats.support_skill_name
+            heal = max(12, int(round(self.max_hp * 0.14)))
             self.hp = min(self.max_hp, self.hp + heal)
-            logs.append(f"🛡️ **{self.pet.name}** は防御体勢！（被ダメ半減・HP+{heal}・SP+35）")
+            buff_note = ""
+            if "アルカナブースト" in sup:
+                self.atk_buff = min(1.8, self.atk_buff + 0.12)
+                buff_note = "・攻撃力+12%"
+            logs.append(f"🛡️ **{self.pet.name}** の『**{sup}**』！（被ダメ半減・HP+{heal}・SP+35{buff_note}）")
 
         # 敵撃破判定
         if enemy.hp <= 0:
@@ -445,7 +469,11 @@ class DungeonExploreSession:
             raw_e *= 0.45
         edmg = max(8, int(round(raw_e)))
         self.hp = max(0, self.hp - edmg)
-        logs.append(f"{enemy.emoji} **{enemy.name}** の反撃！ **{edmg}** ダメージ！")
+        if enemy.is_boss:
+            boss_skill = random.choice(DUNGEON_BOSS_SKILLS)
+            logs.append(f"👑 **{enemy.name}** の『**{boss_skill}**』！ **{edmg}** ダメージ！")
+        else:
+            logs.append(f"{enemy.emoji} **{enemy.name}** の反撃！ **{edmg}** ダメージ！")
 
         if self.hp <= 0:
             self.state = "defeated"

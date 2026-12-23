@@ -19,8 +19,10 @@ SPECIES_COMBAT: dict[str, dict] = {
         "def_mult": 1.10,
         "spd_mult": 0.96,
         "crit_bonus": 0.03,
-        "skill_name": "聖護の咆哮",
-        "skill_emoji": "🛡️",
+        "job_name": "勇者",
+        "skill_name": "星天斬・ルミナスブレイド",
+        "support_skill": "聖光の癒やし・ルミエール",
+        "skill_emoji": "⚔️",
     },
     "cat": {
         "hp_mult": 0.92,
@@ -28,8 +30,10 @@ SPECIES_COMBAT: dict[str, dict] = {
         "def_mult": 0.92,
         "spd_mult": 1.22,
         "crit_bonus": 0.12,
-        "skill_name": "月影連撃",
-        "skill_emoji": "🌙",
+        "job_name": "戦士",
+        "skill_name": "蒼狼覇撃・フェンリルファング",
+        "support_skill": "聖盾結界・イージスウォール",
+        "skill_emoji": "🛡️",
     },
     "fox": {
         "hp_mult": 0.96,
@@ -37,8 +41,10 @@ SPECIES_COMBAT: dict[str, dict] = {
         "def_mult": 0.94,
         "spd_mult": 1.08,
         "crit_bonus": 0.08,
-        "skill_name": "九尾の業火",
-        "skill_emoji": "🔥",
+        "job_name": "魔法使い",
+        "skill_name": "紅蓮星雨・アストラルメテオ",
+        "support_skill": "星辰覚醒・アルカナブースト",
+        "skill_emoji": "🔮",
     },
     "owl": {
         "hp_mult": 1.08,
@@ -46,7 +52,9 @@ SPECIES_COMBAT: dict[str, dict] = {
         "def_mult": 1.18,
         "spd_mult": 1.00,
         "crit_bonus": 0.06,
-        "skill_name": "賢者の星嵐",
+        "job_name": "僧侶",
+        "skill_name": "天界裁光・セラフィムレイ",
+        "support_skill": "星導の福音・セレスティアルヒール",
         "skill_emoji": "✨",
     },
     # スカウト限定の特別りすモン
@@ -56,8 +64,10 @@ SPECIES_COMBAT: dict[str, dict] = {
         "def_mult": 1.12,
         "spd_mult": 1.05,
         "crit_bonus": 0.10,
-        "skill_name": "蒼穹の星龍波",
-        "skill_emoji": "🐉",
+        "job_name": "勇者",
+        "skill_name": "星天斬・ルミナスブレイド",
+        "support_skill": "聖光の癒やし・ルミエール",
+        "skill_emoji": "⚔️",
     },
     "unicorn": {
         "hp_mult": 1.14,
@@ -65,8 +75,10 @@ SPECIES_COMBAT: dict[str, dict] = {
         "def_mult": 1.16,
         "spd_mult": 1.24,
         "crit_bonus": 0.12,
-        "skill_name": "星月の聖角閃",
-        "skill_emoji": "🦄",
+        "job_name": "僧侶",
+        "skill_name": "天界裁光・セラフィムレイ",
+        "support_skill": "星導の福音・セレスティアルヒール",
+        "skill_emoji": "✨",
     },
     "phoenix": {
         "hp_mult": 1.18,
@@ -74,8 +86,10 @@ SPECIES_COMBAT: dict[str, dict] = {
         "def_mult": 1.06,
         "spd_mult": 1.16,
         "crit_bonus": 0.14,
-        "skill_name": "不滅の紅蓮翼",
-        "skill_emoji": "🔥",
+        "job_name": "魔法使い",
+        "skill_name": "紅蓮星雨・アストラルメテオ",
+        "support_skill": "星辰覚醒・アルカナブースト",
+        "skill_emoji": "🔮",
     },
 }
 
@@ -368,6 +382,8 @@ class CombatStats:
     skill_emoji: str
     stage_name: str
     equip_label: str = "なし"
+    support_skill_name: str = "聖光の癒やし・ルミエール"
+    job_name: str = "勇者"
 
 
 def compute_combat_stats(pet: Pet, equipped_key: str | None = None) -> CombatStats:
@@ -406,6 +422,8 @@ def compute_combat_stats(pet: Pet, equipped_key: str | None = None) -> CombatSta
         skill_emoji=str(spec["skill_emoji"]),
         stage_name=growth_stage(lv, pet.species),
         equip_label=equip_label,
+        support_skill_name=str(spec.get("support_skill", "聖光の癒やし・ルミエール")),
+        job_name=str(spec.get("job_name", "勇者")),
     )
 
 

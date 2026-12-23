@@ -176,11 +176,22 @@ def render_pet_image(species: str, level: int) -> bytes:
     return output.getvalue()
 
 
-def render_pet_gif(species: str, level: int) -> bytes:
-    """ペットがぷにっと跳ねて左右に揺れる、生き生きとしたアニメーションGIFを生成する（専用GIFがあれば優先使用）。"""
+def render_pet_gif(species: str, level: int, *, mood: str = "ごきげん") -> bytes:
+    """ペットの『ようす（気分）』に合わせて動きやエフェクトが変化するアニメーションGIFを生成する。"""
     pet_level = max(1, int(level))
     stage = evolution_stage(pet_level)
+    mood_key_map = {
+        "とてもごきげん": "super_happy",
+        "ごきげん": "happy",
+        "ふつう": "normal",
+        "おなかがすいている": "hungry",
+        "つかれている": "tired",
+        "よごれている": "dirty",
+        "さみしがっている": "lonely",
+    }
+    mood_key = mood_key_map.get(mood, "happy")
     for custom in (
+        ASSET_DIR / f"{species}_lv{stage}_{mood_key}.gif",
         ASSET_DIR / f"{species}_lv{stage}.gif",
         ASSET_DIR / f"{species}.gif",
     ):
@@ -200,23 +211,121 @@ def render_pet_gif(species: str, level: int) -> bytes:
     forms = FORM_NAMES.get(species) or FORM_NAMES[key]
     form = forms[stage - 1]
     font = _font(FONT_JP_BOLD, 18)
+    fx_font = _font(FONT_JP_BOLD, 16)
 
-    # 12フレーム: (dx, dy, scale_x, scale_y, angle_deg)
-    # 溜め(ぷにっ) → 左へぴょん → 着地(ぷにっ) → 溜め → 右へぴょん → 着地(ぷにっ)
-    motion: tuple[tuple[int, int, float, float, float], ...] = (
-        (0, 3, 1.07, 0.91, 0.0),
-        (-3, -10, 0.94, 1.07, 5.0),
-        (-6, -22, 0.96, 1.04, 7.0),
-        (-5, -18, 0.98, 1.02, 4.0),
-        (-2, -6, 1.01, 0.98, 1.0),
-        (0, 4, 1.09, 0.89, 0.0),
-        (0, 3, 1.07, 0.91, 0.0),
-        (3, -10, 0.94, 1.07, -5.0),
-        (6, -22, 0.96, 1.04, -7.0),
-        (5, -18, 0.98, 1.02, -4.0),
-        (2, -6, 1.01, 0.98, -1.0),
-        (0, 4, 1.09, 0.89, 0.0),
-    )
+    # 気分ごとのモーション: (dx, dy, scale_x, scale_y, angle_deg) と再生速度(ms)
+    if mood_key == "super_happy":
+        duration_ms = 95
+        motion: tuple[tuple[int, int, float, float, float], ...] = (
+            (0, 4, 1.10, 0.88, 0.0),
+            (-5, -14, 0.92, 1.10, 7.0),
+            (-10, -28, 0.96, 1.06, 10.0),
+            (-7, -20, 0.98, 1.02, 5.0),
+            (-2, -6, 1.02, 0.97, 1.0),
+            (0, 5, 1.12, 0.86, 0.0),
+            (0, 4, 1.10, 0.88, 0.0),
+            (5, -14, 0.92, 1.10, -7.0),
+            (10, -28, 0.96, 1.06, -10.0),
+            (7, -20, 0.98, 1.02, -5.0),
+            (2, -6, 1.02, 0.97, -1.0),
+            (0, 5, 1.12, 0.86, 0.0),
+        )
+    elif mood_key == "normal":
+        duration_ms = 150
+        motion = (
+            (0, 0, 1.00, 1.00, 0.0),
+            (0, -2, 0.99, 1.02, 1.0),
+            (1, -5, 0.98, 1.03, 1.5),
+            (1, -4, 0.99, 1.02, 1.0),
+            (0, -1, 1.01, 0.99, 0.0),
+            (0, 1, 1.02, 0.98, 0.0),
+            (0, 0, 1.00, 1.00, 0.0),
+            (-1, -2, 0.99, 1.02, -1.0),
+            (-1, -5, 0.98, 1.03, -1.5),
+            (-1, -4, 0.99, 1.02, -1.0),
+            (0, -1, 1.01, 0.99, 0.0),
+            (0, 1, 1.02, 0.98, 0.0),
+        )
+    elif mood_key == "hungry":
+        duration_ms = 125
+        motion = (
+            (-3, 2, 1.04, 0.95, -2.0),
+            (3, 2, 1.04, 0.95, 2.0),
+            (-3, 3, 1.05, 0.94, -2.5),
+            (3, 3, 1.05, 0.94, 2.5),
+            (0, 1, 1.01, 0.98, 0.0),
+            (0, 0, 1.00, 1.00, 0.0),
+            (-2, 2, 1.04, 0.95, -2.0),
+            (2, 2, 1.04, 0.95, 2.0),
+            (-3, 4, 1.06, 0.93, -3.0),
+            (3, 4, 1.06, 0.93, 3.0),
+            (0, 2, 1.02, 0.97, 0.0),
+            (0, 1, 1.00, 0.99, 0.0),
+        )
+    elif mood_key == "tired":
+        duration_ms = 210
+        motion = (
+            (0, 3, 1.03, 0.95, -1.0),
+            (0, 4, 1.05, 0.93, -2.0),
+            (0, 5, 1.06, 0.91, -3.0),
+            (0, 6, 1.07, 0.90, -3.5),
+            (0, 5, 1.05, 0.92, -2.5),
+            (0, 3, 1.03, 0.95, -1.0),
+            (0, 2, 1.02, 0.96, 0.0),
+            (0, 4, 1.04, 0.94, 1.5),
+            (0, 6, 1.06, 0.91, 2.5),
+            (0, 5, 1.05, 0.92, 2.0),
+            (0, 4, 1.04, 0.94, 1.0),
+            (0, 3, 1.03, 0.95, 0.0),
+        )
+    elif mood_key == "dirty":
+        duration_ms = 135
+        motion = (
+            (-4, 1, 1.02, 0.97, -5.0),
+            (4, 1, 1.02, 0.97, 5.0),
+            (-5, 0, 1.03, 0.96, -6.0),
+            (5, 0, 1.03, 0.96, 6.0),
+            (0, 2, 1.04, 0.95, 0.0),
+            (0, 2, 1.03, 0.96, 0.0),
+            (-3, 1, 1.02, 0.97, -4.0),
+            (3, 1, 1.02, 0.97, 4.0),
+            (0, 2, 1.04, 0.95, 0.0),
+            (0, 2, 1.03, 0.96, 0.0),
+            (0, 1, 1.01, 0.98, 0.0),
+            (0, 1, 1.01, 0.98, 0.0),
+        )
+    elif mood_key == "lonely":
+        duration_ms = 190
+        motion = (
+            (-2, 3, 0.98, 0.97, -3.0),
+            (-3, 4, 0.97, 0.96, -4.0),
+            (-2, 4, 0.97, 0.96, -3.5),
+            (0, 3, 0.98, 0.97, -1.0),
+            (2, 3, 0.98, 0.97, 2.0),
+            (3, 4, 0.97, 0.96, 3.5),
+            (2, 4, 0.97, 0.96, 3.0),
+            (0, 3, 0.98, 0.97, 1.0),
+            (-1, 3, 0.98, 0.97, -1.5),
+            (-2, 4, 0.97, 0.96, -3.0),
+            (-1, 3, 0.98, 0.97, -1.5),
+            (0, 3, 0.98, 0.97, 0.0),
+        )
+    else:  # happy
+        duration_ms = 115
+        motion = (
+            (0, 3, 1.07, 0.91, 0.0),
+            (-3, -10, 0.94, 1.07, 5.0),
+            (-6, -20, 0.96, 1.04, 7.0),
+            (-5, -16, 0.98, 1.02, 4.0),
+            (-2, -6, 1.01, 0.98, 1.0),
+            (0, 4, 1.09, 0.89, 0.0),
+            (0, 3, 1.07, 0.91, 0.0),
+            (3, -10, 0.94, 1.07, -5.0),
+            (6, -20, 0.96, 1.04, -7.0),
+            (5, -16, 0.98, 1.02, -4.0),
+            (2, -6, 1.01, 0.98, -1.0),
+            (0, 4, 1.09, 0.89, 0.0),
+        )
 
     sparkle_spots = (
         (pad_x - 8, pad_top + 14),
@@ -233,7 +342,6 @@ def render_pet_gif(species: str, level: int) -> bytes:
         frame = base_bg.copy()
         draw = ImageDraw.Draw(frame)
 
-        # 足元の影（高く跳ぶほど小さく薄くなる）
         lift = max(0, -dy)
         shadow_w = max(32, int(size * (0.56 - lift * 0.011)))
         shadow_h = max(8, int(shadow_w * 0.22))
@@ -244,7 +352,6 @@ def render_pet_gif(species: str, level: int) -> bytes:
             fill=(5, 10, 26, 155),
         )
 
-        # スクワッシュ＆ストレッチ＋回転
         new_w = max(16, int(round(size * sx)))
         new_h = max(16, int(round(size * sy)))
         morphed = base_sprite.resize((new_w, new_h), Image.Resampling.NEAREST)
@@ -255,14 +362,39 @@ def render_pet_gif(species: str, level: int) -> bytes:
         paste_y = ground_y - morphed.height + dy
         frame.paste(morphed, (paste_x, paste_y), morphed)
 
-        # きらめき星＆上昇エフェクト
-        for s_idx, (sp_x, sp_y) in enumerate(sparkle_spots):
-            phase = (idx + s_idx * 3) % len(motion)
-            r = 5 if phase in (2, 3, 8, 9) else 2
-            float_y = sp_y - (phase % 4) * 3
-            color = (255, 236, 140, 245) if s_idx % 2 == 0 else (160, 236, 255, 225)
-            draw.line((sp_x - r, float_y, sp_x + r, float_y), fill=color, width=2)
-            draw.line((sp_x, float_y - r, sp_x, float_y + r), fill=color, width=2)
+        # 気分ごとのエフェクト描画
+        if mood_key in ("super_happy", "happy"):
+            for s_idx, (sp_x, sp_y) in enumerate(sparkle_spots):
+                phase = (idx + s_idx * 3) % len(motion)
+                r = (7 if mood_key == "super_happy" else 5) if phase in (2, 3, 8, 9) else 2
+                float_y = sp_y - (phase % 4) * 3
+                color = (255, 192, 232, 245) if (mood_key == "super_happy" and s_idx % 2 == 0) else (
+                    (255, 236, 140, 245) if s_idx % 2 == 0 else (160, 236, 255, 225)
+                )
+                draw.line((sp_x - r, float_y, sp_x + r, float_y), fill=color, width=2)
+                draw.line((sp_x, float_y - r, sp_x, float_y + r), fill=color, width=2)
+        elif mood_key == "tired":
+            zy = pad_top + 28 - (idx % 6) * 4
+            zx = width - pad_x - 6 + (idx % 3) * 3
+            draw.text((zx, zy), "Z", font=fx_font, fill=(176, 214, 255, 235), anchor="mm")
+            draw.text((zx + 12, zy - 12), "z", font=fx_font, fill=(142, 186, 245, 200), anchor="mm")
+        elif mood_key == "hungry":
+            drop_y = pad_top + 26 + (idx % 4) * 4
+            drop_x = width - pad_x - 2
+            draw.ellipse((drop_x - 4, drop_y, drop_x + 4, drop_y + 10), fill=(120, 215, 255, 235))
+        elif mood_key == "dirty":
+            for p_idx, (px, py) in enumerate(((pad_x - 2, pad_top + 42), (width - pad_x + 2, pad_top + 56))):
+                oy = py - ((idx + p_idx * 3) % 5) * 3
+                draw.ellipse((px - 7, oy - 5, px + 7, oy + 5), fill=(156, 134, 178, 195))
+        elif mood_key == "lonely":
+            ty = pad_top + 44 + (idx % 5) * 4
+            tx = pad_x + 4
+            draw.ellipse((tx - 3, ty, tx + 3, ty + 8), fill=(132, 188, 255, 220))
+        else:
+            sp_x, sp_y = sparkle_spots[idx % 2]
+            r = 3 if idx % 4 in (1, 2) else 2
+            draw.line((sp_x - r, sp_y, sp_x + r, sp_y), fill=(255, 236, 170, 185), width=1)
+            draw.line((sp_x, sp_y - r, sp_x, sp_y + r), fill=(255, 236, 170, 185), width=1)
 
         draw.text(
             (cx_base, height - 18),
@@ -279,7 +411,7 @@ def render_pet_gif(species: str, level: int) -> bytes:
         format="GIF",
         save_all=True,
         append_images=frames[1:],
-        duration=100,
+        duration=duration_ms,
         loop=0,
         optimize=True,
     )

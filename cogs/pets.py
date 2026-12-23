@@ -201,7 +201,7 @@ def pet_status_embed(owner: discord.abc.User, pet: Pet) -> discord.Embed:
 
 def pet_file(pet: Pet) -> discord.File:
     species = pet.species if (pet.species in SPECIES or pet.species in SPECIAL_SPECIES) else "dog"
-    gif_bytes = render_pet_gif(species, pet.level)
+    gif_bytes = render_pet_gif(species, pet.level, mood=mood_text(pet))
     return discord.File(io.BytesIO(gif_bytes), filename="pet.gif")
 
 
