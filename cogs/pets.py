@@ -43,6 +43,14 @@ from utils.pet_rpg_battle import (
     render_rpg_battle_png,
     render_rpg_turn_gif,
 )
+from utils.pet_interactive import (
+    CRAFT_RECIPES,
+    DungeonExploreSession,
+    InteractivePvpSession,
+    PVP_MOVES,
+    can_craft,
+    format_recipe_cost,
+)
 from utils.pets import (
     ACTION_LABELS,
     FOOD_MAX,
@@ -554,8 +562,16 @@ class PvpChallengeView(discord.ui.View):
             return False
         return True
 
-    @discord.ui.button(label="バトルを受ける", emoji="⚔️", style=discord.ButtonStyle.success)
-    async def accept(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+    @discord.ui.button(label="コマンド対戦を受ける", emoji="⚔️", style=discord.ButtonStyle.success)
+    async def accept_interactive(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if self.resolved:
+            return
+        self.resolved = True
+        self.stop()
+        await self.cog.start_interactive_pvp(interaction, self.challenger, self.opponent)
+
+    @discord.ui.button(label="オート対戦で即決着", emoji="⚡", style=discord.ButtonStyle.primary)
+    async def accept_auto(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if self.resolved:
             return
         self.resolved = True
@@ -573,6 +589,199 @@ class PvpChallengeView(discord.ui.View):
             embed=None,
             view=None,
         )
+
+
+def _interactive_pvp_embed(session: InteractivePvpSession) -> discord.Embed:
+    a, b = session.challenger, session.opponent
+    bt_tag = " 🔥【バトルタイム】" if session.battle_time else ""
+    if session.finished:
+        winner = a if session.winner_id == a.user_id else b
+        title = f"🏆 コマンド対戦 決着！（{session.turn}ターン）{bt_tag}"
+        desc = f"勝者: **{winner.owner_name}** の {winner.pet.species_info['emoji']} **{winner.pet.name}**！"
+        color = 0xF1C40F
+    else:
+        title = f"⚔️ リアルタイム読み合いバトル（ターン {session.turn + 1}）{bt_tag}"
+        desc = (
+            "相性：`⚔️たたかう > 💨かいひ > ✨ひっさつ(SP50) > 🛡️ぼうぎょ > ⚔️たたかう`\n"
+            "両者がコマンドを選ぶと自動でターンが進行します！"
+        )
+        color = 0xE74C3C
+
+    embed = discord.Embed(title=title, description=desc, color=color)
+    for f in (a, b):
+        ready = "✅ 選択済み" if f.pending_move else "⏳ 考え中…"
+        if session.finished:
+            ready = "🏆 勝利" if session.winner_id == f.user_id else "💀 敗北"
+        embed.add_field(
+            name=f"{f.pet.species_info['emoji']} {f.pet.name}（{f.owner_name} / Lv.{f.pet.level}）",
+            value=(
+                f"HP `{hp_bar(f.hp, f.max_hp, 10)}` **{f.hp}/{f.max_hp}**\n"
+                f"SP `{hp_bar(f.sp, 100, 10)}` **{f.sp}/100**\n"
+                f"状態: {ready}"
+            ),
+            inline=True,
+        )
+    if session.last_logs:
+        embed.add_field(name="📜 バトルログ", value="\n".join(session.last_logs[-6:])[:1024], inline=False)
+    return embed
+
+
+class InteractivePvpView(discord.ui.View):
+    def __init__(self, cog: PetCog, session: InteractivePvpSession, challenger: discord.Member, opponent: discord.Member) -> None:
+        super().__init__(timeout=300)
+        self.cog = cog
+        self.session = session
+        self.challenger = challenger
+        self.opponent = opponent
+
+    async def _pick(self, interaction: discord.Interaction, move: str) -> None:
+        await self.cog.handle_interactive_pvp_move(interaction, self, move)
+
+    @discord.ui.button(label="たたかう", emoji="⚔️", style=discord.ButtonStyle.primary, row=0)
+    async def btn_attack(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await self._pick(interaction, "attack")
+
+    @discord.ui.button(label="ひっさつ (SP50)", emoji="✨", style=discord.ButtonStyle.danger, row=0)
+    async def btn_special(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await self._pick(interaction, "special")
+
+    @discord.ui.button(label="ぼうぎょ", emoji="🛡️", style=discord.ButtonStyle.success, row=0)
+    async def btn_guard(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await self._pick(interaction, "guard")
+
+    @discord.ui.button(label="かいひ", emoji="💨", style=discord.ButtonStyle.secondary, row=0)
+    async def btn_evade(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await self._pick(interaction, "evade")
+
+    @discord.ui.button(label="降参", emoji="🏳️", style=discord.ButtonStyle.secondary, row=1)
+    async def btn_surrender(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await self.cog.handle_interactive_pvp_surrender(interaction, self)
+
+
+def _dungeon_explore_embed(session: DungeonExploreSession, *, reward_summary: str | None = None) -> discord.Embed:
+    info = session.dungeon_info
+    bt_tag = " 🔥【バトルタイム】" if session.battle_time else ""
+    floor_txt = "3F（最深部・ボス）" if session.floor >= 3 else f"{session.floor}F / 3F"
+
+    if session.state == "cleared":
+        title = f"🏆 ダンジョン制覇！ {info['name']}{bt_tag}"
+        color = 0x2ECC71
+    elif session.state in ("defeated", "fled"):
+        title = f"💨 ダンジョン帰還 — {info['name']}"
+        color = 0xE67E22
+    else:
+        title = f"🗺️ {info['name']} 【{floor_txt}】{bt_tag}"
+        color = 0x9B59B6 if session.state == "combat" else 0x3498DB
+
+    buff_pct = int(round((session.atk_buff - 1.0) * 100))
+    buff_str = f" ｜ 攻撃バフ **+{buff_pct}%**" if buff_pct > 0 else ""
+    embed = discord.Embed(
+        title=title,
+        description=(
+            f"{session.pet.species_info['emoji']} **{session.pet.name}**（Lv.{session.pet.level}）\n"
+            f"HP `{hp_bar(session.hp, session.max_hp, 12)}` **{session.hp}/{session.max_hp}**\n"
+            f"SP `{hp_bar(session.sp, 100, 12)}` **{session.sp}/100**{buff_str}"
+        ),
+        color=color,
+    )
+    if session.state == "combat" and session.enemy is not None:
+        e = session.enemy
+        embed.add_field(
+            name=f"{e.emoji} 出現中: {e.name}",
+            value=f"敵HP `{hp_bar(e.hp, e.max_hp, 14)}` **{e.hp}/{e.max_hp}**",
+            inline=False,
+        )
+    elif session.state == "choose_path" and session.branches:
+        lines = [f"{br.emoji} **{br.label}** — {br.desc}" for br in session.branches]
+        embed.add_field(name="🔀 分岐ルートを選択してください", value="\n".join(lines), inline=False)
+
+    if session.logs:
+        embed.add_field(name="📜 探索ログ", value="\n".join(session.logs[-6:])[:1024], inline=False)
+    if reward_summary:
+        embed.add_field(name="🎁 獲得報酬", value=reward_summary[:1024], inline=False)
+    return embed
+
+
+class DungeonExploreView(discord.ui.View):
+    def __init__(self, cog: PetCog, session: DungeonExploreSession) -> None:
+        super().__init__(timeout=300)
+        self.cog = cog
+        self.session = session
+
+        if session.state == "choose_path":
+            for idx, br in enumerate(session.branches):
+                btn = discord.ui.Button(
+                    label=br.label[:80],
+                    emoji=br.emoji,
+                    style=discord.ButtonStyle.primary if idx == 0 else discord.ButtonStyle.success,
+                    row=0,
+                )
+                btn.callback = self._make_branch_cb(idx)  # type: ignore[method-assign]
+                self.add_item(btn)
+            flee = discord.ui.Button(label="帰還する", emoji="🏃", style=discord.ButtonStyle.secondary, row=1)
+            flee.callback = self._on_flee  # type: ignore[method-assign]
+            self.add_item(flee)
+        elif session.state == "combat":
+            for label, emoji, act, style in (
+                ("たたかう", "⚔️", "attack", discord.ButtonStyle.primary),
+                ("ひっさつ (SP50)", "✨", "special", discord.ButtonStyle.danger),
+                ("ぼうぎょ", "🛡️", "guard", discord.ButtonStyle.success),
+            ):
+                btn = discord.ui.Button(label=label, emoji=emoji, style=style, row=0)
+                btn.callback = self._make_combat_cb(act)  # type: ignore[method-assign]
+                self.add_item(btn)
+            flee = discord.ui.Button(label="撤退する", emoji="🏃", style=discord.ButtonStyle.secondary, row=0)
+            flee.callback = self._on_flee  # type: ignore[method-assign]
+            self.add_item(flee)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.session.user_id:
+            await interaction.response.send_message("探索を開始した本人のみ操作できます。", ephemeral=True)
+            return False
+        return True
+
+    def _make_branch_cb(self, idx: int):
+        async def cb(interaction: discord.Interaction) -> None:
+            await self.cog.handle_dungeon_branch(interaction, self.session, idx)
+        return cb
+
+    def _make_combat_cb(self, action: str):
+        async def cb(interaction: discord.Interaction) -> None:
+            await self.cog.handle_dungeon_combat(interaction, self.session, action)
+        return cb
+
+    async def _on_flee(self, interaction: discord.Interaction) -> None:
+        await self.cog.handle_dungeon_flee(interaction, self.session)
+
+
+class CraftSelectView(discord.ui.View):
+    def __init__(self, cog: PetCog, user_id: int, inventory: dict[str, int]) -> None:
+        super().__init__(timeout=120)
+        self.cog = cog
+        self.user_id = user_id
+        options: list[discord.SelectOption] = []
+        for rkey, rec in CRAFT_RECIPES.items():
+            item_info = ITEMS.get(str(rec["result_item"]), {})
+            ok = can_craft(inventory, rkey)
+            tag = "✅" if ok else "🔒"
+            options.append(
+                discord.SelectOption(
+                    label=f"{tag} {item_info.get('name', rkey)}"[:100],
+                    value=rkey,
+                    description=format_recipe_cost(rkey, inventory)[:100],
+                    emoji=str(item_info.get("emoji", "🛠️")),
+                )
+            )
+        select = discord.ui.Select(placeholder="クラフトする装備・アイテムを選択", options=options)
+        select.callback = self._on_select  # type: ignore[method-assign]
+        self.add_item(select)
+
+    async def _on_select(self, interaction: discord.Interaction) -> None:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("本人のみクラフトできます。", ephemeral=True)
+            return
+        recipe_key = str(interaction.data["values"][0])  # type: ignore[index]
+        await self.cog.handle_craft_execute(interaction, recipe_key)
 
 
 class RaidBossView(discord.ui.View):
@@ -1618,6 +1827,148 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         await self._maybe_celebrate_final_evolution(guild, winner_member, w_updated, w_old, w_new, fallback)
         await self._maybe_celebrate_final_evolution(guild, loser_member, l_updated, l_old, l_new, fallback)
 
+    async def start_interactive_pvp(
+        self,
+        interaction: discord.Interaction,
+        challenger: discord.Member,
+        opponent: discord.Member,
+    ) -> None:
+        assert interaction.guild is not None
+        guild = interaction.guild
+        pet_a = self.store.get(guild.id, challenger.id)
+        pet_b = self.store.get(guild.id, opponent.id)
+        if pet_a is None or pet_b is None:
+            await interaction.response.edit_message(
+                content="⚠️ どちらかのペットが見つからなくなったため、バトルを中止しました。",
+                embed=None,
+                view=None,
+            )
+            return
+        eq_a = self.store.get_equipped(guild.id, challenger.id)
+        eq_b = self.store.get_equipped(guild.id, opponent.id)
+        bt = is_battle_time(self.store.get_pet_settings(guild.id))
+        session = InteractivePvpSession.create(
+            guild.id,
+            challenger.id,
+            challenger.display_name,
+            pet_a,
+            eq_a,
+            opponent.id,
+            opponent.display_name,
+            pet_b,
+            eq_b,
+            battle_time=bt,
+        )
+        await interaction.response.edit_message(
+            content=f"{challenger.mention} vs {opponent.mention}",
+            embed=_interactive_pvp_embed(session),
+            view=InteractivePvpView(self, session, challenger, opponent),
+        )
+
+    async def _finish_interactive_pvp(
+        self,
+        interaction: discord.Interaction,
+        view: InteractivePvpView,
+    ) -> None:
+        assert interaction.guild is not None
+        guild = interaction.guild
+        session = view.session
+        winner_member = view.challenger if session.winner_id == view.challenger.id else view.opponent
+        loser_member = view.opponent if session.winner_id == view.challenger.id else view.challenger
+        w_food, w_xp = (3, 3) if session.battle_time else (2, 2)
+        l_food, l_xp = (2, 2) if session.battle_time else (1, 1)
+
+        w_updated, w_old, w_new = self.store.apply_adventure_result(
+            guild.id, winner_member.id, xp_gain=w_xp, food_gain=w_food, energy_cost=8, hunger_cost=5, battle_win=1
+        )
+        l_updated, l_old, l_new = self.store.apply_adventure_result(
+            guild.id, loser_member.id, xp_gain=l_xp, food_gain=l_food, energy_cost=8, hunger_cost=5, battle_loss=1
+        )
+        embed = _interactive_pvp_embed(session)
+        embed.add_field(
+            name="🎁 対戦報酬",
+            value=(
+                f"• 勝利（{winner_member.display_name}）: エサ+{w_food} / 成長+{w_xp}{_level_up_note(w_updated, w_old, w_new)}\n"
+                f"• 参加（{loser_member.display_name}）: エサ+{l_food} / 成長+{l_xp}{_level_up_note(l_updated, l_old, l_new)}"
+            ),
+            inline=False,
+        )
+        view.stop()
+        if interaction.message is not None:
+            await interaction.message.edit(embed=embed, view=None)
+        fallback = interaction.channel if isinstance(interaction.channel, discord.abc.Messageable) else None
+        await self._maybe_celebrate_final_evolution(guild, winner_member, w_updated, w_old, w_new, fallback)
+        await self._maybe_celebrate_final_evolution(guild, loser_member, l_updated, l_old, l_new, fallback)
+
+    async def handle_interactive_pvp_move(
+        self,
+        interaction: discord.Interaction,
+        view: InteractivePvpView,
+        move: str,
+    ) -> None:
+        session = view.session
+        if session.finished:
+            await interaction.response.send_message("この対戦はすでに終了しています。", ephemeral=True)
+            return
+        fighter = session.fighter_for(interaction.user.id)
+        if fighter is None:
+            await interaction.response.send_message("この対戦の参加者のみ操作できます。", ephemeral=True)
+            return
+        if move == "special" and fighter.sp < 50:
+            await interaction.response.send_message(
+                f"⚠️ SPが足りません（現在 {fighter.sp}/50）。他のコマンドを選んでください。",
+                ephemeral=True,
+            )
+            return
+        fighter.pending_move = move
+        mv_info = PVP_MOVES[move]
+
+        if not session.both_ready():
+            await interaction.response.send_message(
+                f"{mv_info['emoji']} **{mv_info['name']}** を選びました！（相手の選択を待っています…）",
+                ephemeral=True,
+            )
+            if interaction.message is not None:
+                try:
+                    await interaction.message.edit(embed=_interactive_pvp_embed(session), view=view)
+                except discord.HTTPException:
+                    pass
+            return
+
+        session.resolve_turn()
+        await interaction.response.defer(ephemeral=True)
+        if session.finished:
+            await self._finish_interactive_pvp(interaction, view)
+        elif interaction.message is not None:
+            await interaction.message.edit(embed=_interactive_pvp_embed(session), view=view)
+        try:
+            await interaction.delete_original_response()
+        except discord.HTTPException:
+            pass
+
+    async def handle_interactive_pvp_surrender(
+        self,
+        interaction: discord.Interaction,
+        view: InteractivePvpView,
+    ) -> None:
+        session = view.session
+        if session.finished:
+            await interaction.response.send_message("この対戦はすでに終了しています。", ephemeral=True)
+            return
+        fighter = session.fighter_for(interaction.user.id)
+        if fighter is None:
+            await interaction.response.send_message("参加者のみ操作できます。", ephemeral=True)
+            return
+        session.finished = True
+        session.winner_id = session.opponent.user_id if fighter.user_id == session.challenger.user_id else session.challenger.user_id
+        session.last_logs = [f"🏳️ {fighter.owner_name}（{fighter.pet.name}）が降参しました！"]
+        await interaction.response.defer(ephemeral=True)
+        await self._finish_interactive_pvp(interaction, view)
+        try:
+            await interaction.delete_original_response()
+        except discord.HTTPException:
+            pass
+
     @app_commands.command(name="battle", description="他ユーザーのペットとバトルします")
     @app_commands.describe(opponent="対戦を申し込む相手")
     @app_commands.guild_only()
@@ -1727,62 +2078,169 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         self._dungeon_cooldowns[cd_key] = now
 
         equipped = self.store.get_equipped(guild.id, member.id)
-        res = simulate_dungeon(pet, difficulty.value, equipped_key=equipped, battle_time=bt)
-        updated, old_lv, new_lv = self.store.apply_adventure_result(
+        session = DungeonExploreSession.create(
             guild.id,
             member.id,
-            xp_gain=res.xp_gain,
-            food_gain=res.food_gain,
-            energy_cost=14,
-            hunger_cost=10,
-            dungeon_clear=1 if res.cleared else 0,
+            pet,
+            difficulty.value,
+            equipped_key=equipped,
+            battle_time=bt,
+        )
+        await interaction.response.send_message(
+            embed=_dungeon_explore_embed(session),
+            view=DungeonExploreView(self, session),
+        )
+
+    async def _finish_dungeon_session(
+        self,
+        interaction: discord.Interaction,
+        session: DungeonExploreSession,
+    ) -> None:
+        assert interaction.guild is not None
+        guild = interaction.guild
+        xp_gain, food_gain, drops = session.finalize_rewards()
+        updated, old_lv, new_lv = self.store.apply_adventure_result(
+            guild.id,
+            session.user_id,
+            xp_gain=xp_gain,
+            food_gain=food_gain,
+            energy_cost=12,
+            hunger_cost=8,
+            dungeon_clear=1 if session.state == "cleared" else 0,
         )
         drop_labels: list[str] = []
-        for item_key, qty in res.dropped_items:
-            self.store.add_item(guild.id, member.id, item_key, qty)
+        for item_key, qty in drops:
+            self.store.add_item(guild.id, session.user_id, item_key, qty)
             info = ITEMS.get(item_key)
             if info:
                 drop_labels.append(f"{info['emoji']} **{info['name']}** ×{qty}")
-
-        bt_tag = " 🔥【バトルタイム】" if bt else ""
-        if res.cleared:
-            title = f"🏆 ダンジョン制覇！ {res.dungeon_name}{bt_tag}"
-            color = 0x2ECC71
-            summary = (
-                f"{pet.species_info['emoji']} **{pet.name}** はボス **{res.boss_name}** を撃破しました！\n"
-                f"🎁 報酬: エサ **+{res.food_gain}** / 成長 **+{res.xp_gain}**"
-                f"{_level_up_note(updated, old_lv, new_lv)}"
-            )
-        else:
-            title = f"💨 ダンジョン撤退… {res.dungeon_name}"
-            color = 0xE67E22
-            reward_part = (
-                f"🎁 参加報酬: エサ **+{res.food_gain}** / 成長 **+{res.xp_gain}**"
-                f"{_level_up_note(updated, old_lv, new_lv)}"
-                if (res.xp_gain or res.food_gain)
-                else "次回はレベルや装備を整えて再挑戦しよう！"
-            )
-            summary = (
-                f"{pet.species_info['emoji']} **{pet.name}** は "
-                f"{res.waves_cleared}/{res.total_waves} 層まで到達しました。\n{reward_part}"
-            )
-
-        embed = discord.Embed(title=title, description=summary, color=color)
-        if drop_labels:
-            embed.add_field(
-                name="🎒 獲得アイテム（`/pet bag` で確認・装備）",
-                value=" / ".join(drop_labels),
-                inline=False,
-            )
-        embed.add_field(
-            name=f"{pet.name} の残HP",
-            value=f"`{hp_bar(res.remaining_hp, res.max_hp, 12)}` {res.remaining_hp}/{res.max_hp}",
-            inline=False,
+        reward_txt = (
+            f"エサ **+{food_gain}** / 成長 **+{xp_gain}**{_level_up_note(updated, old_lv, new_lv)}\n"
+            + ("ドロップ: " + "、".join(drop_labels) if drop_labels else "ドロップ: なし")
         )
-        embed.add_field(name="探索ログ", value="\n".join(res.logs), inline=False)
-        await interaction.response.send_message(embed=embed)
-        fallback = interaction.channel if isinstance(interaction.channel, discord.abc.Messageable) else None
-        await self._maybe_celebrate_final_evolution(guild, member, updated, old_lv, new_lv, fallback)
+        await interaction.response.edit_message(
+            embed=_dungeon_explore_embed(session, reward_summary=reward_txt),
+            view=None,
+        )
+        member = guild.get_member(session.user_id)
+        if member is not None:
+            fallback = interaction.channel if isinstance(interaction.channel, discord.abc.Messageable) else None
+            await self._maybe_celebrate_final_evolution(guild, member, updated, old_lv, new_lv, fallback)
+
+    async def handle_dungeon_branch(
+        self,
+        interaction: discord.Interaction,
+        session: DungeonExploreSession,
+        idx: int,
+    ) -> None:
+        session.choose_branch(idx)
+        await interaction.response.edit_message(
+            embed=_dungeon_explore_embed(session),
+            view=DungeonExploreView(self, session),
+        )
+
+    async def handle_dungeon_combat(
+        self,
+        interaction: discord.Interaction,
+        session: DungeonExploreSession,
+        action: str,
+    ) -> None:
+        if action == "special" and session.sp < 50:
+            await interaction.response.send_message(
+                f"⚠️ SPが足りません（現在 {session.sp}/50）。たたかう・ぼうぎょでSPを溜めてください。",
+                ephemeral=True,
+            )
+            return
+        session.combat_action(action)
+        if session.state in ("cleared", "defeated"):
+            await self._finish_dungeon_session(interaction, session)
+            return
+        await interaction.response.edit_message(
+            embed=_dungeon_explore_embed(session),
+            view=DungeonExploreView(self, session),
+        )
+
+    async def handle_dungeon_flee(
+        self,
+        interaction: discord.Interaction,
+        session: DungeonExploreSession,
+    ) -> None:
+        session.state = "fled"
+        session.logs = ["🏃 ダンジョンから安全に帰還しました。道中で見つけた素材は持ち帰りました！"]
+        await self._finish_dungeon_session(interaction, session)
+
+    def _build_craft_embed(self, member: discord.Member, inventory: dict[str, int]) -> discord.Embed:
+        embed = discord.Embed(
+            title=f"🛠️ {member.display_name} の素材クラフト工房",
+            description="ダンジョンで集めた素材を消費して、育成アイテムや限定装備をクラフトできます！",
+            color=0xE67E22,
+        )
+        mat_keys = ("forest_crystal", "ancient_gear", "flame_stone", "star_shard")
+        mat_lines = [
+            f"{ITEMS[k]['emoji']} {ITEMS[k]['name']}: **{inventory.get(k, 0)}個**"
+            for k in mat_keys
+            if k in ITEMS
+        ]
+        embed.add_field(name="📦 所持素材", value="　".join(mat_lines), inline=False)
+
+        recipe_lines: list[str] = []
+        for rkey, rec in CRAFT_RECIPES.items():
+            item_info = ITEMS.get(str(rec["result_item"]), {})
+            status = "✅ 作成可能" if can_craft(inventory, rkey) else "🔒 素材不足"
+            recipe_lines.append(
+                f"{item_info.get('emoji', '🛠️')} **{item_info.get('name', rkey)}**（{status}）\n"
+                f"　必要素材: {format_recipe_cost(rkey, inventory)}\n"
+                f"　効果: {item_info.get('desc', '')}"
+            )
+        embed.add_field(name="📜 クラフトレシピ一覧", value="\n".join(recipe_lines)[:1024], inline=False)
+        return embed
+
+    async def handle_craft_execute(self, interaction: discord.Interaction, recipe_key: str) -> None:
+        ctx = self._require_guild_member(interaction)
+        if ctx is None:
+            await interaction.response.send_message("サーバー内でのみ使えます。", ephemeral=True)
+            return
+        guild, member = ctx
+        rec = CRAFT_RECIPES.get(recipe_key)
+        if rec is None:
+            await interaction.response.send_message("⚠️ レシピが見つかりません。", ephemeral=True)
+            return
+        inv = self.store.get_inventory(guild.id, member.id)
+        if not can_craft(inv, recipe_key):
+            await interaction.response.send_message(
+                f"⚠️ 素材が足りません！必要素材: {format_recipe_cost(recipe_key, inv)}",
+                ephemeral=True,
+            )
+            return
+        mats: dict[str, int] = rec["materials"]  # type: ignore[assignment]
+        for k, qty in mats.items():
+            self.store.consume_item(guild.id, member.id, k, qty)
+        res_item = str(rec["result_item"])
+        res_qty = int(rec["result_qty"])
+        self.store.add_item(guild.id, member.id, res_item, res_qty)
+        item_info = ITEMS.get(res_item, {})
+        new_inv = self.store.get_inventory(guild.id, member.id)
+        embed = self._build_craft_embed(member, new_inv)
+        await interaction.response.edit_message(
+            content=f"🎉 {item_info.get('emoji', '🛠️')} **{item_info.get('name', res_item)}** ×{res_qty} をクラフトしました！（`/pet bag` で装備・使用できます）",
+            embed=embed,
+            view=CraftSelectView(self, member.id, new_inv),
+        )
+
+    @app_commands.command(name="craft", description="ダンジョン素材から限定装備や育成アイテムをクラフトします")
+    @app_commands.guild_only()
+    async def craft(self, interaction: discord.Interaction) -> None:
+        ctx = self._require_guild_member(interaction)
+        if ctx is None:
+            await interaction.response.send_message("サーバー内でのみ使えます。", ephemeral=True)
+            return
+        guild, member = ctx
+        inv = self.store.get_inventory(guild.id, member.id)
+        await interaction.response.send_message(
+            embed=self._build_craft_embed(member, inv),
+            view=CraftSelectView(self, member.id, inv),
+            ephemeral=True,
+        )
 
     async def handle_raid_action(
         self,
@@ -2274,13 +2732,13 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         for m in session.party:
             old_pet = self.store.get(guild.id, m.user_id)
             old_lv = old_pet.level if old_pet else 1
-            updated_pet, _ = self.store.apply_adventure_result(
+            updated_pet, old_lv, new_lv = self.store.apply_adventure_result(
                 guild.id,
                 m.user_id,
                 xp_gain=reward_xp,
                 food_gain=reward_food,
-                dungeon_delta=1 if session.mode == "solo" else 0,
-                raid_delta=1 if session.mode == "coop" else 0,
+                dungeon_clear=1 if session.mode == "solo" else 0,
+                raid_clear=1 if session.mode == "coop" else 0,
                 raid_damage=m.total_damage if session.mode == "coop" else 0,
             )
             drop_key = drop_pool[hash((session.created_at, m.user_id)) % len(drop_pool)]
