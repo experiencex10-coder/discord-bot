@@ -35,6 +35,7 @@ EXTENSIONS = (
     "cogs.vc_pull",
     "cogs.pairs",
     "cogs.myroom",
+    "cogs.recruit_post",
 )
 
 
