@@ -176,112 +176,313 @@ def render_pet_image(species: str, level: int) -> bytes:
     return output.getvalue()
 
 
-def _apply_accessory(sprite: Image.Image, accessory: str | None) -> Image.Image:
-    """ペットの頭上・顔・周囲にドット絵風の装飾品を合成する（スプライトと一緒に動く）。"""
+# 種族×進化段階ごとの実測アンカー (head_rx, head_ry, eye_rx, eye_ry, scale_mult)
+_ACCESSORY_ANCHORS: dict[tuple[str, int], tuple[float, float, float, float, float]] = {
+    ("dog", 1): (0.62, 0.05, 0.67, 0.24, 0.92),
+    ("dog", 2): (0.68, 0.05, 0.74, 0.20, 0.92),
+    ("dog", 3): (0.24, 0.06, 0.19, 0.12, 0.54),
+    ("cat", 1): (0.63, 0.11, 0.67, 0.28, 0.90),
+    ("cat", 2): (0.69, 0.10, 0.73, 0.27, 0.90),
+    ("cat", 3): (0.58, 0.07, 0.60, 0.19, 0.54),
+    ("fox", 1): (0.67, 0.12, 0.73, 0.30, 0.90),
+    ("fox", 2): (0.69, 0.13, 0.75, 0.31, 0.90),
+    ("fox", 3): (0.63, 0.12, 0.67, 0.21, 0.50),
+    ("owl", 1): (0.54, 0.04, 0.59, 0.26, 0.94),
+    ("owl", 2): (0.55, 0.05, 0.62, 0.26, 0.94),
+    ("owl", 3): (0.53, 0.17, 0.53, 0.29, 0.52),
+}
+
+
+def _draw_pixel_sprite(
+    grid_img: Image.Image,
+    pattern: list[str],
+    palette: dict[str, tuple[int, int, int, int]],
+    cx: int,
+    cy: int,
+    *,
+    anchor: str = "bottom",
+) -> None:
+    """ドット絵パターン配列をピクセルグリッド上の指定位置へ正確に打つ。"""
+    ph = len(pattern)
+    pw = max(len(row) for row in pattern) if ph else 0
+    x0 = cx - pw // 2
+    if anchor == "bottom":
+        y0 = cy - ph + 1
+    elif anchor == "center":
+        y0 = cy - ph // 2
+    else:
+        y0 = cy
+    px = grid_img.load()
+    gw, gh = grid_img.size
+    for ry, row in enumerate(pattern):
+        for rx, ch in enumerate(row):
+            col = palette.get(ch)
+            if col is None:
+                continue
+            tx, ty = x0 + rx, y0 + ry
+            if 0 <= tx < gw and 0 <= ty < gh:
+                px[tx, ty] = col
+
+
+# 本格ドット絵パレット＆スプライトパターン（1文字 = 1ドット、ペット本体と同じドット密度）
+_PIXEL_PATTERNS: dict[str, tuple[list[str], dict[str, tuple[int, int, int, int]], str]] = {
+    "crown": (
+        [
+            "......OO......",
+            "..OO.OGGO.OO..",
+            ".OYYOOGGOOYYO.",
+            ".OYYGYYYYGYYO.",
+            ".OGYVRYYRVGYO.",
+            ".OGYYYYYYYYGO.",
+            "..OBYBYRBYBO..",
+            "..OOOOOOOOOO..",
+        ],
+        {
+            "O": (54, 30, 12, 255),
+            "G": (212, 148, 28, 255),
+            "Y": (255, 218, 82, 255),
+            "V": (164, 24, 52, 255),
+            "R": (236, 46, 82, 255),
+            "B": (72, 188, 255, 255),
+        },
+        "bottom",
+    ),
+    "ribbon_red": (
+        [
+            "..OOO....OOO..",
+            ".OHHRO..ORHHO.",
+            "OHRRROOORRRRO.",
+            "ORRRDPOOPDRRRO",
+            ".ODDROOORDDO..",
+            "..OOOR..ROOO..",
+            "...OR....RO...",
+            "...OO....OO...",
+        ],
+        {
+            "O": (58, 12, 24, 255),
+            "R": (218, 36, 64, 255),
+            "H": (255, 128, 148, 255),
+            "D": (136, 18, 38, 255),
+            "P": (255, 226, 118, 255),
+        },
+        "bottom",
+    ),
+    "ribbon_pink": (
+        [
+            "..OOO....OOO..",
+            ".OHHPO..OPHHO.",
+            "OHPPPOOOPPPPO.",
+            "OPPPDYOOYDPPPO",
+            ".ODDPYOOYPDO..",
+            "..OOOP..POOO..",
+            "...OP....PO...",
+            "...OO....OO...",
+        ],
+        {
+            "O": (98, 28, 68, 255),
+            "P": (248, 134, 194, 255),
+            "H": (255, 208, 234, 255),
+            "D": (188, 68, 132, 255),
+            "Y": (255, 238, 168, 255),
+        },
+        "bottom",
+    ),
+    "flower_sakura": (
+        [
+            "....OOO.......",
+            "...OHPHO..OO..",
+            ".OOOPPPPOOGGO.",
+            "OHPPPYPPPOGO..",
+            "OPPPYYPPPGO...",
+            ".OODPPPDOO....",
+            "...O..OO......",
+        ],
+        {
+            "O": (132, 46, 88, 255),
+            "P": (255, 178, 218, 255),
+            "H": (255, 226, 242, 255),
+            "D": (228, 118, 174, 255),
+            "Y": (255, 220, 86, 255),
+            "G": (78, 178, 102, 255),
+        },
+        "bottom",
+    ),
+    "glasses": (
+        [
+            ".GGGGG....GGGGG.",
+            "GWW...G..GWW...G",
+            "GW....GGGGW....G",
+            "G.....G..G.....G",
+            ".GGGGG....GGGGG.",
+        ],
+        {
+            "G": (242, 196, 78, 255),
+            "W": (230, 248, 255, 220),
+        },
+        "center",
+    ),
+    "sunglasses": (
+        [
+            "OOOOOOOOOOOOOOOO",
+            "OWWDDDDOOWWDDDDO",
+            "ODWDDDD..DWDDDDO",
+            ".ODDDD....DDDDO.",
+            "..OOOO....OOOO..",
+        ],
+        {
+            "O": (26, 28, 42, 255),
+            "D": (42, 52, 78, 245),
+            "W": (228, 242, 255, 255),
+        },
+        "center",
+    ),
+    "tophat": (
+        [
+            "...OOOOOOOO...",
+            "...OSSHDDDO...",
+            "...OSSHDDDO...",
+            "...OSSHDDDO...",
+            "...OSSHDDDO...",
+            "...ORRYRRRO...",
+            ".OORRRRRRRROO.",
+            "OODDDDDDDDDDOO",
+            ".OOOOOOOOOOOO.",
+        ],
+        {
+            "O": (16, 16, 26, 255),
+            "D": (38, 42, 62, 255),
+            "S": (68, 76, 108, 255),
+            "H": (108, 118, 156, 255),
+            "R": (208, 38, 62, 255),
+            "Y": (252, 212, 92, 255),
+        },
+        "bottom",
+    ),
+    "witch_hat": (
+        [
+            "........OOO...",
+            ".......OPPDO..",
+            "......OHPPDO..",
+            ".....OHPPPDO..",
+            "....OHPPYPPDO.",
+            "....OPPPYPPDO.",
+            "...OGGGGGGGGO.",
+            ".OOPPPPPPPPPPO",
+            "OGPPPPPPPPPPGO",
+            ".OOOOOOOOOOOO.",
+        ],
+        {
+            "O": (32, 14, 58, 255),
+            "P": (86, 44, 152, 255),
+            "H": (136, 86, 212, 255),
+            "D": (56, 26, 104, 255),
+            "G": (246, 204, 92, 255),
+            "Y": (255, 236, 134, 255),
+        },
+        "bottom",
+    ),
+    "halo": (
+        [
+            "...GGGGGGGG...",
+            ".GGYYYYYYYYGG.",
+            "GYWW......WWYG",
+            ".GGYYYYYYYYGG.",
+            "...GGGGGGGG...",
+        ],
+        {
+            "G": (218, 162, 42, 235),
+            "Y": (255, 224, 96, 255),
+            "W": (255, 252, 224, 255),
+        },
+        "bottom",
+    ),
+}
+
+
+def _apply_accessory(
+    sprite: Image.Image,
+    accessory: str | None,
+    *,
+    species: str = "dog",
+    stage: int = 1,
+) -> Image.Image:
+    """ペット本体と同じドット絵解像度（ピクセルグリッド）で装飾品を自然に合成する。"""
     if not accessory:
         return sprite
+
     w, h = sprite.size
-    canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    canvas.paste(sprite, (0, 0), sprite)
     bbox = sprite.getbbox()
     if not bbox:
-        return canvas
+        return sprite
+
+    # 頭上の帽子・王冠・天使の輪が上端で見切れないよう上方向に余白を確保
+    top_pad = max(20, int(round(h * 0.14)))
+    padded = Image.new("RGBA", (w, h + top_pad), (0, 0, 0, 0))
+    padded.paste(sprite, (0, top_pad), sprite)
+    pw, ph = padded.size
+
     bx0, by0, bx1, by1 = bbox
-    cx = (bx0 + bx1) // 2
+    by0 += top_pad
+    by1 += top_pad
     bw = max(24, bx1 - bx0)
     bh = max(24, by1 - by0)
-    head_y = max(14, by0 + int(bh * 0.08))
-    eye_y = by0 + int(bh * 0.34)
-    u = max(3, bw // 18)  # 装飾スケール基準
-    d = ImageDraw.Draw(canvas)
+    hrx, hry, erx, ery, sc_mult = _ACCESSORY_ANCHORS.get((species, stage), (0.58, 0.08, 0.64, 0.27, 0.90))
 
-    if accessory in ("ribbon_red", "ribbon_pink"):
-        main_c = (232, 48, 76, 255) if accessory == "ribbon_red" else (255, 134, 194, 255)
-        hi_c = (255, 140, 158, 255) if accessory == "ribbon_red" else (255, 206, 232, 255)
-        out_c = (70, 16, 30, 255)
-        ry = head_y
-        d.polygon([(cx, ry), (cx - u * 4, ry - u * 2), (cx - u * 4, ry + u * 2)], fill=main_c, outline=out_c, width=2)
-        d.polygon([(cx, ry), (cx + u * 4, ry - u * 2), (cx + u * 4, ry + u * 2)], fill=main_c, outline=out_c, width=2)
-        d.ellipse((cx - u, ry - u, cx + u, ry + u), fill=hi_c, outline=out_c, width=2)
+    # ペットのドット粒度に合わせたピクセルグリッド（基準64px、進化スケールに応じて調整）
+    grid_w = max(44, min(88, int(round(62 / max(0.50, sc_mult)))))
+    grid_h = int(round(grid_w * ph / pw))
+    back_grid = Image.new("RGBA", (grid_w, grid_h), (0, 0, 0, 0))
+    front_grid = Image.new("RGBA", (grid_w, grid_h), (0, 0, 0, 0))
+    shadow_grid = Image.new("RGBA", (grid_w, grid_h), (0, 0, 0, 0))
 
-    elif accessory == "flower_sakura":
-        fx, fy = cx + int(bw * 0.22), head_y + u
-        for ox, oy in ((0, -u * 2), (u * 2, -u // 2), (u, u * 2), (-u, u * 2), (-u * 2, -u // 2)):
-            d.ellipse((fx + ox - u, fy + oy - u, fx + ox + u, fy + oy + u), fill=(255, 186, 220, 255), outline=(186, 78, 128, 255), width=1)
-        d.ellipse((fx - u, fy - u, fx + u, fy + u), fill=(255, 230, 118, 255))
+    gx_head = int(round((bx0 + bw * hrx) / pw * grid_w))
+    gy_head = int(round((by0 + bh * hry) / ph * grid_h))
+    gx_eye = int(round((bx0 + bw * erx) / pw * grid_w))
+    gy_eye = int(round((by0 + bh * ery) / ph * grid_h))
 
-    elif accessory == "glasses":
-        r = max(6, int(u * 1.9))
-        gap = max(5, int(u * 2.2))
-        d.ellipse((cx - gap - r, eye_y - r, cx - gap + r, eye_y + r), fill=(210, 240, 255, 70), outline=(244, 204, 96, 255), width=3)
-        d.ellipse((cx + gap - r, eye_y - r, cx + gap + r, eye_y + r), fill=(210, 240, 255, 70), outline=(244, 204, 96, 255), width=3)
-        d.line((cx - gap + r, eye_y, cx + gap - r, eye_y), fill=(244, 204, 96, 255), width=3)
+    if accessory == "star_ring":
+        rcx = int(round((bx0 + bx1) * 0.5 / pw * grid_w))
+        rcy = int(round((by0 + bh * 0.56) / ph * grid_h))
+        rx = max(12, int(round(bw * 0.54 / pw * grid_w)))
+        ry = max(5, int(round(bh * 0.16 / ph * grid_h)))
+        bd = ImageDraw.Draw(back_grid)
+        fd = ImageDraw.Draw(front_grid)
+        bd.arc((rcx - rx, rcy - ry, rcx + rx, rcy + ry), 195, 345, fill=(218, 168, 64, 220), width=1)
+        fd.arc((rcx - rx, rcy - ry, rcx + rx, rcy + ry), 5, 175, fill=(255, 232, 126, 255), width=1)
+        fd.arc((rcx - rx, rcy - ry + 1, rcx + rx, rcy + ry + 1), 15, 165, fill=(255, 252, 212, 230), width=1)
+        for sx, sy in ((rcx - rx + 1, rcy + 1), (rcx + rx - 1, rcy), (rcx - rx // 2, rcy + ry), (rcx + rx // 2, rcy + ry - 1)):
+            for ox, oy, col in ((0, 0, (255, 255, 236, 255)), (-1, 0, (255, 224, 112, 255)), (1, 0, (255, 224, 112, 255)), (0, -1, (255, 224, 112, 255)), (0, 1, (255, 224, 112, 255))):
+                if 0 <= sx + ox < grid_w and 0 <= sy + oy < grid_h:
+                    front_grid.putpixel((sx + ox, sy + oy), col)
+    elif accessory in _PIXEL_PATTERNS:
+        pattern, palette, anchor = _PIXEL_PATTERNS[accessory]
+        if accessory in ("glasses", "sunglasses"):
+            cx, cy = gx_eye, gy_eye
+        elif accessory == "halo":
+            cx, cy = gx_head, max(5, gy_head - 3)
+        elif accessory == "flower_sakura":
+            cx, cy = gx_head + 3, gy_head + 2
+        else:
+            cx, cy = gx_head, gy_head + 1
 
-    elif accessory == "sunglasses":
-        lw = max(10, int(u * 3.4))
-        lh = max(7, int(u * 2.1))
-        gap = max(3, u)
-        d.rounded_rectangle((cx - gap - lw, eye_y - lh // 2, cx - gap, eye_y + lh // 2), radius=3, fill=(20, 24, 36, 240), outline=(230, 236, 250, 255), width=2)
-        d.rounded_rectangle((cx + gap, eye_y - lh // 2, cx + gap + lw, eye_y + lh // 2), radius=3, fill=(20, 24, 36, 240), outline=(230, 236, 250, 255), width=2)
-        d.line((cx - gap, eye_y - 1, cx + gap, eye_y - 1), fill=(230, 236, 250, 255), width=2)
-        # 光沢ライン
-        d.line((cx - gap - lw + 3, eye_y - lh // 2 + 2, cx - gap - lw + 7, eye_y + lh // 2 - 2), fill=(255, 255, 255, 190), width=2)
-        d.line((cx + gap + 3, eye_y - lh // 2 + 2, cx + gap + 7, eye_y + lh // 2 - 2), fill=(255, 255, 255, 190), width=2)
+        if accessory != "halo":
+            sh_pal = {k: (16, 12, 28, 110) for k in palette}
+            _draw_pixel_sprite(shadow_grid, pattern, sh_pal, cx, cy + 1, anchor=anchor)
+        _draw_pixel_sprite(front_grid, pattern, palette, cx, cy, anchor=anchor)
 
-    elif accessory == "tophat":
-        by = head_y + u
-        brim_w = u * 5
-        hat_w = u * 3
-        hat_h = u * 4
-        d.rounded_rectangle((cx - brim_w, by - u, cx + brim_w, by + u // 2), radius=3, fill=(28, 30, 44, 255), outline=(12, 12, 20, 255), width=2)
-        d.rectangle((cx - hat_w, max(2, by - u - hat_h), cx + hat_w, by - u), fill=(34, 36, 54, 255), outline=(12, 12, 20, 255), width=2)
-        d.rectangle((cx - hat_w + 1, by - u * 2, cx + hat_w - 1, by - u), fill=(214, 52, 74, 255))
+    back_up = back_grid.resize((pw, ph), Image.Resampling.NEAREST)
+    shadow_up = shadow_grid.resize((pw, ph), Image.Resampling.NEAREST)
+    front_up = front_grid.resize((pw, ph), Image.Resampling.NEAREST)
 
-    elif accessory == "witch_hat":
-        by = head_y + u
-        brim_w = u * 6
-        d.ellipse((cx - brim_w, by - u, cx + brim_w, by + u), fill=(68, 32, 118, 255), outline=(244, 206, 112, 255), width=2)
-        d.polygon(
-            [(cx - u * 3, by), (cx + u * 3, by), (cx + u, max(2, by - u * 5))],
-            fill=(82, 38, 142, 255),
-            outline=(244, 206, 112, 255),
-            width=2,
-        )
-        # 星飾り
-        d.ellipse((cx - u, by - u * 2, cx + u, by), fill=(255, 232, 118, 255))
-
-    elif accessory == "halo":
-        hy = max(6, by0 - u)
-        d.ellipse((cx - u * 4, hy - u, cx + u * 4, hy + u), outline=(255, 246, 178, 255), width=4)
-        d.ellipse((cx - u * 4 + 1, hy - u + 1, cx + u * 4 - 1, hy + u - 1), outline=(255, 212, 76, 255), width=2)
-
-    elif accessory == "crown":
-        by = head_y + u
-        cw = u * 4
-        ch = u * 3
-        top_y = max(2, by - ch)
-        pts = [
-            (cx - cw, by),
-            (cx - cw, top_y),
-            (cx - cw // 2, top_y + ch // 2),
-            (cx, max(1, top_y - u // 2)),
-            (cx + cw // 2, top_y + ch // 2),
-            (cx + cw, top_y),
-            (cx + cw, by),
-        ]
-        d.polygon(pts, fill=(252, 206, 68, 255), outline=(140, 88, 18, 255), width=2)
-        # 宝石
-        d.ellipse((cx - 4, by - u - 2, cx + 4, by - u + 6), fill=(235, 54, 92, 255))
-        d.ellipse((cx - cw // 2 - 3, by - u, cx - cw // 2 + 3, by - u + 6), fill=(86, 198, 255, 255))
-        d.ellipse((cx + cw // 2 - 3, by - u, cx + cw // 2 + 3, by - u + 6), fill=(86, 198, 255, 255))
-
-    elif accessory == "star_ring":
-        ry = (by0 + by1) // 2
-        d.arc((bx0 - u * 2, ry - u * 3, bx1 + u * 2, ry + u * 3), 0, 360, fill=(255, 232, 132, 215), width=3)
-        for sx, sy in ((bx0 - u, ry - u), (bx1 + u, ry + u), (cx, max(4, by0 - u))):
-            d.ellipse((sx - 4, sy - 4, sx + 4, sy + 4), fill=(255, 248, 196, 255))
-
-    return canvas
+    out = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
+    out.alpha_composite(back_up)
+    out.alpha_composite(padded)
+    pet_alpha = padded.getchannel("A")
+    clipped_shadow = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
+    clipped_shadow.paste(shadow_up, (0, 0), pet_alpha)
+    out.alpha_composite(clipped_shadow)
+    out.alpha_composite(front_up)
+    return out
 
 
 def render_pet_gif(
@@ -315,7 +516,7 @@ def render_pet_gif(
     ensure_sprite_files()
     key = species if species in SPECIES_KEYS else "dog"
     size = STAGE_PX[stage]
-    base_sprite = _apply_accessory(_fit_sprite(key, pet_level, size), accessory)
+    base_sprite = _apply_accessory(_fit_sprite(key, pet_level, size), accessory, species=key, stage=stage)
     pad_x = 34
     pad_top = 36
     pad_bottom = 42
@@ -478,8 +679,8 @@ def render_pet_gif(
                 width=4 if stage == 2 else 6,
             )
 
-        new_w = max(16, int(round(size * sx)))
-        new_h = max(16, int(round(size * sy)))
+        new_w = max(16, int(round(base_sprite.width * sx)))
+        new_h = max(16, int(round(base_sprite.height * sy)))
         morphed = base_sprite.resize((new_w, new_h), Image.Resampling.NEAREST)
         if angle != 0.0:
             morphed = morphed.rotate(angle, resample=Image.Resampling.NEAREST, expand=True)
