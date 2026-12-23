@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>りすたーと。 MY ROOM</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;700&family=Zen+Maru+Gothic:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/style.css?v=5" />
+</head>
+<body>
+  <div class="night" aria-hidden="true">
+    <span class="star s1"></span>
+    <span class="star s2"></span>
+    <span class="star s3"></span>
+    <span class="star s4"></span>
+    <span class="firefly f1"></span>
+    <span class="firefly f2"></span>
+    <span class="firefly f3"></span>
+    <span class="firefly f4"></span>
+    <span class="firefly f5"></span>
+  </div>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">月</span>
+      <div>
+        <p class="brand-kicker">恋愛＆雑談サーバー</p>
+        <h1>りすたーと。</h1>
+      </div>
+    </div>
+    <div class="userbox" id="userbox"></div>
+  </header>
+
+  <section class="banner" id="banner">
+    <img src="/static/hero.webp" alt="りすたーと。 恋愛＆雑談サーバー" />
+  </section>
+
+  <main id="app"></main>
+  <nav class="dock" id="dock" hidden></nav>
+  <div class="toast" id="toast" hidden></div>
+  <script src="/static/app.js?v=5"></script>
+</body>
+</html>

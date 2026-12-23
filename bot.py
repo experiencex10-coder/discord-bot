@@ -33,6 +33,7 @@ EXTENSIONS = (
     "cogs.christmas_card",
     "cogs.vc_pull",
     "cogs.pairs",
+    "cogs.myroom",
 )
 
 

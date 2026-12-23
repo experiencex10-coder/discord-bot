@@ -459,6 +459,9 @@ class PairCog(commands.Cog):
             return
 
         clear_pair(interaction.guild.id, interaction.user.id)
+        myroom = interaction.client.get_cog("MyRoomCog")
+        if myroom is not None:
+            myroom.store.clear_pair_room(interaction.guild.id, interaction.user.id, partner_id)
         role = self._pair_role(interaction.guild)
         if role is not None:
             await self._set_pair_role(interaction.user, role, add=False)
@@ -509,6 +512,9 @@ class PairCog(commands.Cog):
         partner_id = clear_pair(member.guild.id, member.id)
         if partner_id is None:
             return
+        myroom = self.bot.get_cog("MyRoomCog")
+        if myroom is not None:
+            myroom.store.clear_pair_room(member.guild.id, member.id, partner_id)
         role = self._pair_role(member.guild)
         partner = member.guild.get_member(partner_id)
         if role is not None and partner is not None:
