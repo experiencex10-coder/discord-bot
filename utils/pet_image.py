@@ -400,6 +400,49 @@ _PIXEL_PATTERNS: dict[str, tuple[list[str], dict[str, tuple[int, int, int, int]]
         },
         "bottom",
     ),
+    "santa_hat": (
+        [
+            "........OOO.....",
+            ".......OHRRO.OO.",
+            "......OHRRROOWWO",
+            ".....OHRRRROOWWO",
+            "....OHRRRRRO.OO.",
+            "...OHRRRRRDO....",
+            "..OOWWWWWWWOO...",
+            ".OWWWWWWWWWWWWO.",
+            ".OWSSWWWWWWSSWO.",
+            "..OOOOOOOOOOOO..",
+        ],
+        {
+            "O": (54, 14, 22, 255),
+            "R": (222, 34, 52, 255),
+            "H": (255, 118, 128, 255),
+            "D": (146, 18, 32, 255),
+            "W": (250, 252, 255, 255),
+            "S": (208, 218, 232, 255),
+        },
+        "bottom",
+    ),
+    "reindeer_antlers": (
+        [
+            ".OO..........OO.",
+            "OBBO..OO..OOOBBO",
+            ".OBBOOBO..OBOBO.",
+            "..OBBBO....OBBO.",
+            "...OBBO....OBBO.",
+            "..OORROOOOOORRO.",
+            ".ORRRRYGGGYRRRRO",
+            "..OOOOOGGGOOOOO.",
+        ],
+        {
+            "O": (56, 28, 16, 255),
+            "B": (158, 96, 46, 255),
+            "R": (220, 38, 56, 255),
+            "Y": (255, 224, 88, 255),
+            "G": (212, 154, 34, 255),
+        },
+        "bottom",
+    ),
 }
 
 

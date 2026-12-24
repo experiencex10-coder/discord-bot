@@ -116,6 +116,10 @@ class AchievementsCog(
 
         if self.store.get_counter(guild_id, user_id, "casino_wins") >= 5:
             unlocked.add("casino_win")
+        if self.store.get_counter(guild_id, user_id, "xmas_gifts") >= 1:
+            unlocked.add("xmas_gift")
+        if self.store.get_counter(guild_id, user_id, "xmas_dragon_kills") >= 1:
+            unlocked.add("xmas_dragon")
 
         daily_cog = self.bot.get_cog("DailyCog")
         if daily_cog is not None and hasattr(daily_cog, "store"):

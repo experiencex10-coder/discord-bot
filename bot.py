@@ -48,6 +48,7 @@ EXTENSIONS = (
     "cogs.party_games",
     "cogs.room_social",
     "cogs.trade",
+    "cogs.christmas_event",
 )
 
 

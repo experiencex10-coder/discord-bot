@@ -96,6 +96,8 @@ PET_ACCESSORIES: dict[str, dict[str, str]] = {
     "halo": {"name": "天使の輪", "emoji": "😇", "desc": "頭上にふわりと輝く黄金のヘイロー"},
     "crown": {"name": "ゴールドクラウン", "emoji": "👑", "desc": "宝石が輝く王者の黄金クラウン"},
     "star_ring": {"name": "星屑オーラリング", "emoji": "✨", "desc": "周囲に煌めく星々の魔法リングを纏います"},
+    "santa_hat": {"name": "サンタ帽（クリスマス限定）", "emoji": "🎅", "desc": "聖夜の赤いサンタ帽子とふわふわポンポン"},
+    "reindeer_antlers": {"name": "トナカイカチューシャ（クリスマス限定）", "emoji": "🦌", "desc": "金鈴と赤いリボンが揺れるトナカイの角"},
 }
 
 ACCESSORY_SLOTS = {

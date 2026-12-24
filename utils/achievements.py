@@ -36,6 +36,8 @@ ACHIEVEMENTS: tuple[AchievementDef, ...] = (
     AchievementDef("daily_7", "継続は力なり", "サーバーの顔", "🎁", "デイリー7日連続ログイン達成", "交流"),
     AchievementDef("room_like_5", "人気のお部屋", "おもてなし名人", "🏠", "マイルームでいいねを累計5回獲得", "交流"),
     AchievementDef("rich_1000", "コイン長者", "大富豪", "🪙", "マイルームコインを1,000以上所持", "経済"),
+    AchievementDef("xmas_gift", "聖夜の贈り物", "サンタの相棒", "🎅", "クリスマスプレゼントを開封する", "季節"),
+    AchievementDef("xmas_dragon", "聖夜の救世主", "ホーリードラゴンスレイヤー", "❄️", "聖夜の氷龍ホーリー・スノードラゴンを討伐する", "季節"),
 )
 
 ACHIEVEMENT_MAP: dict[str, AchievementDef] = {a.key: a for a in ACHIEVEMENTS}
