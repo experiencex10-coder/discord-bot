@@ -40,17 +40,16 @@
   <div class="bgm-bar" id="bgmBar" aria-label="サイトBGMコントロール">
     <button class="bgm-toggle" id="bgmToggle" type="button" title="BGM ON/OFF">🔇 BGM OFF</button>
     <select class="bgm-select" id="bgmTrack" aria-label="BGMを選択">
-      <option value="__random__">🔀 ランダム再生（全曲）</option>
+      <option value="__random__">🔀 ランダム再生（全3曲）</option>
       <option value="server_bgm.mp3">🎻 Moonlit Waltz</option>
-      <option value="xmas_musicbox.mp3">🎄 聖夜のオルゴール</option>
-      <option value="lofi_night.mp3">🌙 夜更かしLo-Fi</option>
-      <option value="starry_cafe.mp3">☕ 星空カフェ</option>
+      <option value="starlight_serenade.mp3">🌟 星夜のセレナーデ</option>
+      <option value="celestial_breeze.mp3">✨ 天空のそよ風</option>
     </select>
     <input class="bgm-vol" id="bgmVol" type="range" min="0" max="100" value="35" aria-label="BGM音量" />
   </div>
   <audio id="siteBgm" preload="auto"></audio>
   <nav class="dock" id="dock" hidden></nav>
   <div class="toast" id="toast" hidden></div>
-  <script src="/static/app.js?v=11"></script>
+  <script src="/static/app.js?v=12"></script>
 </body>
 </html>

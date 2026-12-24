@@ -18,28 +18,22 @@ DEFAULT_VOLUME = 0.50
 
 BGM_TRACKS: dict[str, dict[str, str]] = {
     "main": {
-        "name": "星導のファンタジー（メインBGM）",
+        "name": "Moonlit Waltz（月夜のワルツ）",
         "emoji": "🎻",
         "file": "server_bgm.mp3",
-        "desc": "ハープとフルート、ヴァイオリンが織りなすサーバー公式メインBGM",
+        "desc": "ハープとフルート、ヴァイオリンが織りなすメインBGM",
     },
-    "christmas": {
-        "name": "聖夜のオルゴール＆ベル（クリスマス）",
-        "emoji": "🎄",
-        "file": "xmas_musicbox.mp3",
-        "desc": "冬の夜に寄り添う透明感のあるクリスマス・オルゴールBGM",
+    "starlight": {
+        "name": "星夜のセレナーデ（BGM 2）",
+        "emoji": "🌟",
+        "file": "starlight_serenade.mp3",
+        "desc": "静かな星空に響く幻想的なオーケストラBGM",
     },
-    "lofi_night": {
-        "name": "夜更かしチル・ローファイ（雑談・作業用）",
-        "emoji": "🌙",
-        "file": "lofi_night.mp3",
-        "desc": "まったり通話・寝落ち・作業にぴったりのエレピLo-Fiサウンド",
-    },
-    "starry_cafe": {
-        "name": "星空カフェのピアノ（リラックス）",
-        "emoji": "☕",
-        "file": "starry_cafe.mp3",
-        "desc": "穏やかなピアノのアルペジオが流れる落ち着いたカフェBGM",
+    "celestial": {
+        "name": "天空のそよ風（BGM 3）",
+        "emoji": "✨",
+        "file": "celestial_breeze.mp3",
+        "desc": "穏やかで心落ち着く癒やしのファンタジーBGM",
     },
 }
 
@@ -123,7 +117,7 @@ class BgmControlView(discord.ui.View):
 class BgmCog(
     commands.GroupCog,
     group_name="bgm",
-    group_description="サーバーBGM（4曲切替）のVCループ再生・音量調整・停止",
+    group_description="サーバーBGM（3曲切替）のVCループ再生・音量調整・停止",
 ):
     def __init__(self, bot: commands.Bot) -> None:
         super().__init__()
@@ -341,13 +335,12 @@ class BgmCog(
             if vc.is_connected():
                 await vc.disconnect(force=False)
 
-    @app_commands.command(name="play", description="VCでサーバーBGMをループ再生します（4曲から選択可）")
+    @app_commands.command(name="play", description="VCでサーバーBGMをループ再生します（3曲から選択可）")
     @app_commands.choices(
         track=[
-            app_commands.Choice(name="🎻 星導のファンタジー（メインBGM）", value="main"),
-            app_commands.Choice(name="🎄 聖夜のオルゴール＆ベル（クリスマス）", value="christmas"),
-            app_commands.Choice(name="🌙 夜更かしチル・ローファイ（雑談・作業用）", value="lofi_night"),
-            app_commands.Choice(name="☕ 星空カフェのピアノ（リラックス）", value="starry_cafe"),
+            app_commands.Choice(name="🎻 Moonlit Waltz（月夜のワルツ）", value="main"),
+            app_commands.Choice(name="🌟 星夜のセレナーデ（BGM 2）", value="starlight"),
+            app_commands.Choice(name="✨ 天空のそよ風（BGM 3）", value="celestial"),
         ]
     )
     @app_commands.describe(
@@ -398,7 +391,7 @@ class BgmCog(
             title="🎵 サーバーBGM コントロールパネル",
             description=(
                 "VCに参加した状態で下のメニューから曲を選ぶだけで、やさしい音量でループ再生します！\n\n"
-                f"**🎼 収録BGM（4曲）**\n{track_lines}\n\n"
+                f"**🎼 収録BGM（3曲）**\n{track_lines}\n\n"
                 "• 音量調整・一時停止・停止もボタンから操作できます。\n"
                 "• VCから全員が退出すると自動で停止・退出します。"
             ),
