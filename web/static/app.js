@@ -190,12 +190,10 @@ function renderLogin() {
       <h2>おかえりなさい</h2>
       <p>月明かりの下で、自分の部屋を飾れます。サーバーの人は、パネルのリンクから入れます。コインはVC接続で貯まります。</p>
       <div class="actions">
-        <button class="btn" id="loginBtn">ログイン</button>
         ${state.boot.preview ? '<button class="btn secondary" id="previewBtn">プレビューで見る</button>' : ""}
       </div>
-      <p class="help" id="loginHelp">ログインを押すと番号が出ます。Discordのパネルでログイン確認を押し、その番号を入れてください。</p>
+      <p class="help">パスワードは不要です。Discordのパネルで「ログインする」を押すと、自分の部屋に入れるボタンが出ます。</p>
     </section>`;
-  document.getElementById("loginBtn").onclick = startHomepageLogin;
   const preview = document.getElementById("previewBtn");
   if (preview) {
     preview.onclick = async () => {
@@ -203,29 +201,6 @@ function renderLogin() {
       await load();
     };
   }
-}
-
-async function startHomepageLogin() {
-  const data = await api("/auth/start", { method: "POST", body: "{}" });
-  if (!data.ok) {
-    toast(data.error || "ログインを始められませんでした。");
-    return;
-  }
-  const help = document.getElementById("loginHelp");
-  if (help) help.textContent = `番号は ${data.code} です。Discordのパネルでログイン確認を押し、この番号を入れてください。`;
-  const started = Date.now();
-  const timer = setInterval(async () => {
-    if (Date.now() - started > 10 * 60 * 1000) {
-      clearInterval(timer);
-      if (help) help.textContent = "番号の期限が切れました。もう一度ログインを押してください。";
-      return;
-    }
-    const status = await api(`/api/login-status?ticket=${encodeURIComponent(data.ticket)}`);
-    if (status.ready) {
-      clearInterval(timer);
-      await load();
-    }
-  }, 1500);
 }
 
 function renderHome() {

@@ -33,7 +33,7 @@ from utils.myroom import (
     slot_limit,
 )
 from utils.myroom_image import render_room_image
-from utils.homepage import homepage_url
+from utils.homepage import homepage_enter_url, homepage_url
 from utils.pairs import get_partner
 from utils.pets import PetStore
 
@@ -48,7 +48,7 @@ PANEL_ACTIONS = (
     ("pair", "ペアルーム", discord.ButtonStyle.secondary),
     ("gacha", "ガチャ", discord.ButtonStyle.success),
     ("coins", "コイン", discord.ButtonStyle.secondary),
-    ("login", "ログイン確認", discord.ButtonStyle.secondary),
+    ("login", "ログインする", discord.ButtonStyle.success),
 )
 
 
@@ -70,9 +70,9 @@ def site_panel_embed() -> discord.Embed:
     return discord.Embed(
         title="ホームページ",
         description=(
-            "サーバーの人は、下のリンクからマイルームのホームページに入れます。\n"
+            "サーバーの人は、下のリンクからホームページを開けます。\n"
             f"{homepage_url()}\n"
-            "開いたら **ログイン** を押し、出た番号をこのパネルの **ログイン確認** に入れてください。"
+            "自分の部屋に入るときは **ログインする** を押してください。パスワードは不要です。"
         ),
         color=0xE8A0B8,
     )
@@ -140,29 +140,6 @@ class MyRoomPanelButton(
             await interaction.response.send_message("マイルームを利用できません。", ephemeral=True)
             return
         await cog.handle_panel(interaction, self.action)
-
-
-class HomepageLoginModal(discord.ui.Modal, title="ホームページのログイン確認"):
-    code = discord.ui.TextInput(label="ホームページに出た番号", max_length=6, min_length=6, required=True)
-
-    def __init__(self, cog: MyRoomCog) -> None:
-        super().__init__()
-        self.cog = cog
-
-    async def on_submit(self, interaction: discord.Interaction) -> None:
-        if interaction.guild is None or not isinstance(interaction.user, discord.Member):
-            await interaction.response.send_message("サーバー内でのみ使えます。", ephemeral=True)
-            return
-        if self.cog.store.confirm_homepage_login(str(self.code.value), interaction.user.id):
-            await interaction.response.send_message(
-                "ログインを確認しました。ホームページに戻ると入れます。",
-                ephemeral=True,
-            )
-            return
-        await interaction.response.send_message(
-            "番号が違うか、期限が切れています。ホームページでもう一度ログインを押してください。",
-            ephemeral=True,
-        )
 
 
 class RenameModal(discord.ui.Modal, title="部屋の名前"):
@@ -858,7 +835,7 @@ class MyRoomCog(commands.GroupCog, group_name="myroom", group_description="マ�
             await self.show_gacha(interaction)
             return
         if action == "login":
-            await interaction.response.send_modal(HomepageLoginModal(self))
+            await self.show_site(interaction)
             return
         await self.show_coins(interaction)
 
@@ -1116,11 +1093,11 @@ class MyRoomCog(commands.GroupCog, group_name="myroom", group_description="マ�
         await self.show_home(interaction)
 
     async def show_site(self, interaction: discord.Interaction) -> None:
-        homepage = homepage_url()
+        homepage = homepage_enter_url(interaction.user.id)
         view = discord.ui.View()
-        view.add_item(discord.ui.Button(label="ホームページを開く", style=discord.ButtonStyle.link, url=homepage))
+        view.add_item(discord.ui.Button(label="ホームページに入る", style=discord.ButtonStyle.link, url=homepage))
         await interaction.response.send_message(
-            f"ホームページでもマイルームを使えます。\n{homepage}\n開いたらログインを押し、パネルのログイン確認に番号を入れてください。",
+            "このボタンから、パスワードなしで自分の部屋に入れます。",
             view=view,
             ephemeral=True,
         )
