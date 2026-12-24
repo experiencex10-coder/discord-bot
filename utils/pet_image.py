@@ -154,13 +154,17 @@ def render_species_board() -> bytes:
     return output.getvalue()
 
 
-def render_pet_image(species: str, level: int) -> bytes:
+def render_pet_image(
+    species: str,
+    level: int,
+    accessories: tuple[str, ...] | list[str] | dict[str, str] | str | None = None,
+) -> bytes:
     ensure_sprite_files()
     key = species if species in SPECIES_KEYS else "dog"
     pet_level = max(1, int(level))
     stage = evolution_stage(pet_level)
     size = STAGE_PX[stage]
-    sprite = _fit_sprite(key, pet_level, size)
+    sprite = dressed_sprite(key, pet_level, accessories, size=size)
     pad = 18
     width = size + pad * 2
     height = size + pad * 2 + 28
@@ -826,20 +830,21 @@ def render_final_evolution_card(
 def dressed_sprite(
     species: str,
     level: int,
-    accessories: dict[str, str] | str | None = None,
+    accessories: tuple[str, ...] | list[str] | dict[str, str] | str | None = None,
     *,
     size: int = 220,
 ) -> Image.Image:
-    """マイルーム描画用のペットスプライト（装飾品対応の互換関数）。"""
+    """マイルーム・Web描画用のペットスプライト（装飾品対応の互換関数）。"""
     key = species if species in SPECIES_KEYS else "dog"
     stage = evolution_stage(level)
     sprite = _fit_sprite(key, level, size)
-    acc_key: str | None = None
+    acc_keys: list[str] = []
     if isinstance(accessories, str):
-        acc_key = accessories
+        acc_keys = [accessories]
     elif isinstance(accessories, dict):
-        for val in accessories.values():
-            if val:
-                acc_key = str(val)
-                break
-    return _apply_accessory(sprite, acc_key, species=key, stage=stage)
+        acc_keys = [str(v) for v in accessories.values() if v]
+    elif isinstance(accessories, (list, tuple, set)):
+        acc_keys = [str(v) for v in accessories if v]
+    for acc_key in acc_keys:
+        sprite = _apply_accessory(sprite, acc_key, species=key, stage=stage)
+    return sprite

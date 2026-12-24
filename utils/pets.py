@@ -98,6 +98,26 @@ PET_ACCESSORIES: dict[str, dict[str, str]] = {
     "star_ring": {"name": "星屑オーラリング", "emoji": "✨", "desc": "周囲に煌めく星々の魔法リングを纏います"},
 }
 
+ACCESSORY_SLOTS = {
+    "head": "あたま",
+    "face": "かお",
+    "neck": "くび",
+    "body": "からだ",
+}
+
+ACCESSORIES: dict[str, dict[str, str | int]] = {
+    "ribbon": {"name": "リボン", "price": 480, "slot": "head", "rarity": "R"},
+    "flower": {"name": "花飾り", "price": 640, "slot": "head", "rarity": "R"},
+    "glasses": {"name": "丸メガネ", "price": 720, "slot": "face", "rarity": "R"},
+    "monocle": {"name": "モノクル", "price": 880, "slot": "face", "rarity": "SR"},
+    "bell": {"name": "鈴の首輪", "price": 560, "slot": "neck", "rarity": "R"},
+    "bowtie": {"name": "蝶ネクタイ", "price": 700, "slot": "neck", "rarity": "R"},
+    "brooch": {"name": "星のブローチ", "price": 860, "slot": "body", "rarity": "SR"},
+    "cape": {"name": "小さなマント", "price": 1100, "slot": "body", "rarity": "SR"},
+    "crown": {"name": "王冠", "price": 1500, "slot": "head", "rarity": "SR"},
+    "tiara": {"name": "月のティアラ", "price": 1800, "slot": "head", "rarity": "SR"},
+}
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS pets (
     guild_id INTEGER NOT NULL,
@@ -166,6 +186,20 @@ CREATE TABLE IF NOT EXISTS pet_accessories (
     user_id INTEGER NOT NULL,
     accessory_key TEXT,
     PRIMARY KEY (guild_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS pet_accessory_bag (
+    guild_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    item_id TEXT NOT NULL,
+    qty INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (guild_id, user_id, item_id)
+);
+CREATE TABLE IF NOT EXISTS pet_equipped (
+    guild_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    slot TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    PRIMARY KEY (guild_id, user_id, slot)
 );
 CREATE TABLE IF NOT EXISTS pet_settings (
     guild_id INTEGER PRIMARY KEY,
@@ -344,6 +378,7 @@ class Pet:
     last_clean: float
     food: int = FOOD_START
     vc_seconds: float = 0.0
+    equipped: tuple[str, ...] = ()
 
     @property
     def level(self) -> int:
@@ -584,7 +619,123 @@ class PetStore:
         ).fetchone()
         if row is None:
             return None
-        return self._row_to_pet(row)
+        pet = self._row_to_pet(row)
+        return replace(pet, equipped=self._equipped_ids(guild_id, user_id))
+
+    def _equipped_ids(self, guild_id: int, user_id: int) -> tuple[str, ...]:
+        rows = self._conn.execute(
+            "SELECT item_id FROM pet_equipped WHERE guild_id = ? AND user_id = ? ORDER BY slot",
+            (guild_id, user_id),
+        ).fetchall()
+        ids = [str(r[0]) for r in rows if str(r[0]) in ACCESSORIES]
+        if not ids:
+            acc = self._conn.execute(
+                "SELECT accessory_key FROM pet_accessories WHERE guild_id = ? AND user_id = ?",
+                (guild_id, user_id),
+            ).fetchone()
+            if acc and acc[0]:
+                ids.append(str(acc[0]))
+        return tuple(ids)
+
+    def accessory_bag(self, guild_id: int, user_id: int) -> dict[str, int]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT item_id, qty FROM pet_accessory_bag
+                WHERE guild_id = ? AND user_id = ? AND qty > 0
+                """,
+                (guild_id, user_id),
+            ).fetchall()
+        return {str(item_id): int(qty) for item_id, qty in rows if str(item_id) in ACCESSORIES}
+
+    def add_accessory(self, guild_id: int, user_id: int, item_id: str) -> tuple[bool, str]:
+        item = ACCESSORIES.get(item_id)
+        if item is None:
+            return False, "その装飾品はありません。"
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT qty FROM pet_accessory_bag
+                WHERE guild_id = ? AND user_id = ? AND item_id = ?
+                """,
+                (guild_id, user_id, item_id),
+            ).fetchone()
+            if row is not None and int(row[0]) > 0:
+                return False, f"{item['name']} はもう持っています。"
+            self._conn.execute(
+                """
+                INSERT INTO pet_accessory_bag (guild_id, user_id, item_id, qty)
+                VALUES (?, ?, ?, 1)
+                ON CONFLICT(guild_id, user_id, item_id) DO UPDATE SET qty = 1
+                """,
+                (guild_id, user_id, item_id),
+            )
+            self._conn.commit()
+        return True, f"{item['name']} を買いました。"
+
+    def equip_accessory(self, guild_id: int, user_id: int, item_id: str) -> tuple[bool, str]:
+        item = ACCESSORIES.get(item_id)
+        if item is None:
+            return False, "その装飾品はありません。"
+        with self._lock:
+            pet = self._fetch(guild_id, user_id)
+            if pet is None:
+                return False, "先にペットを迎えてください。"
+            owned = self._conn.execute(
+                """
+                SELECT qty FROM pet_accessory_bag
+                WHERE guild_id = ? AND user_id = ? AND item_id = ?
+                """,
+                (guild_id, user_id, item_id),
+            ).fetchone()
+            if owned is None or int(owned[0]) <= 0:
+                return False, f"{item['name']} を持っていません。"
+            slot = str(item["slot"])
+            current = self._conn.execute(
+                """
+                SELECT item_id FROM pet_equipped
+                WHERE guild_id = ? AND user_id = ? AND slot = ?
+                """,
+                (guild_id, user_id, slot),
+            ).fetchone()
+            if current is not None and str(current[0]) == item_id:
+                self._conn.execute(
+                    "DELETE FROM pet_equipped WHERE guild_id = ? AND user_id = ? AND slot = ?",
+                    (guild_id, user_id, slot),
+                )
+                self._conn.commit()
+                return True, f"{item['name']} を外しました。"
+            self._conn.execute(
+                """
+                INSERT INTO pet_equipped (guild_id, user_id, slot, item_id)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(guild_id, user_id, slot) DO UPDATE SET item_id = excluded.item_id
+                """,
+                (guild_id, user_id, slot, item_id),
+            )
+            self._conn.commit()
+        return True, f"{item['name']} をつけました。"
+
+    def unequip_slot(self, guild_id: int, user_id: int, slot: str) -> tuple[bool, str]:
+        if slot not in ACCESSORY_SLOTS:
+            return False, "その場所はありません。"
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT item_id FROM pet_equipped
+                WHERE guild_id = ? AND user_id = ? AND slot = ?
+                """,
+                (guild_id, user_id, slot),
+            ).fetchone()
+            if row is None:
+                return False, "そこには何もつけていません。"
+            item = ACCESSORIES.get(str(row[0]), {"name": "装飾品"})
+            self._conn.execute(
+                "DELETE FROM pet_equipped WHERE guild_id = ? AND user_id = ? AND slot = ?",
+                (guild_id, user_id, slot),
+            )
+            self._conn.commit()
+        return True, f"{item['name']} を外しました。"
 
     def _write(self, pet: Pet) -> None:
         self._conn.execute(
