@@ -11,7 +11,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 XMAS_DB = DATA_DIR / "christmas_event.db"
@@ -94,6 +94,12 @@ CREATE TABLE IF NOT EXISTS xmas_snow_channels (
     channel_id INTEGER NOT NULL,
     original_name TEXT NOT NULL,
     PRIMARY KEY (guild_id, channel_id)
+);
+CREATE TABLE IF NOT EXISTS xmas_snow_messages (
+    guild_id INTEGER NOT NULL,
+    channel_id INTEGER NOT NULL,
+    message_id INTEGER NOT NULL,
+    PRIMARY KEY (guild_id, channel_id, message_id)
 );
 """
 
@@ -328,6 +334,42 @@ class ChristmasEventStore:
             self._conn.commit()
         return [(int(cid), str(name)) for cid, name in rows]
 
+    def add_snow_message(self, guild_id: int, channel_id: int, message_id: int) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR IGNORE INTO xmas_snow_messages (guild_id, channel_id, message_id) VALUES (?, ?, ?)",
+                (guild_id, channel_id, message_id),
+            )
+            self._conn.commit()
+
+    def remove_snow_message(self, guild_id: int, channel_id: int, message_id: int) -> None:
+        with self._lock:
+            self._conn.execute(
+                "DELETE FROM xmas_snow_messages WHERE guild_id = ? AND channel_id = ? AND message_id = ?",
+                (guild_id, channel_id, message_id),
+            )
+            self._conn.commit()
+
+    def pop_snow_messages(self, guild_id: int, channel_id: int | None = None) -> list[tuple[int, int]]:
+        with self._lock:
+            if channel_id is not None:
+                rows = self._conn.execute(
+                    "SELECT channel_id, message_id FROM xmas_snow_messages WHERE guild_id = ? AND channel_id = ?",
+                    (guild_id, channel_id),
+                ).fetchall()
+                self._conn.execute(
+                    "DELETE FROM xmas_snow_messages WHERE guild_id = ? AND channel_id = ?",
+                    (guild_id, channel_id),
+                )
+            else:
+                rows = self._conn.execute(
+                    "SELECT channel_id, message_id FROM xmas_snow_messages WHERE guild_id = ?",
+                    (guild_id,),
+                ).fetchall()
+                self._conn.execute("DELETE FROM xmas_snow_messages WHERE guild_id = ?", (guild_id,))
+            self._conn.commit()
+        return [(int(c), int(m)) for c, m in rows]
+
 
 def _font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     try:
@@ -454,128 +496,224 @@ def render_xmas_raid_scene(raid: RaidState, ranking: list[tuple[int, str, int, i
     return out.getvalue()
 
 
+def _draw_sparkle(d: ImageDraw.ImageDraw, x: int, y: int, r: int, col: tuple[int, int, int, int]) -> None:
+    d.line((x - r, y, x + r, y), fill=col, width=1)
+    d.line((x, y - r, x, y + r), fill=col, width=1)
+    if r >= 4:
+        d.rectangle((x - 1, y - 1, x + 1, y + 1), fill=(255, 255, 255, 255))
+
+
+def _draw_sleigh(d: ImageDraw.ImageDraw, x: int, y: int) -> None:
+    """月夜を駆けるサンタとトナカイのシルエット。"""
+    c = (16, 22, 46, 220)
+    # そり本体
+    d.line((x - 14, y + 8, x + 12, y + 8), fill=c, width=2)
+    d.polygon([(x - 12, y + 6), (x - 8, y - 2), (x + 8, y - 2), (x + 10, y + 6)], fill=c)
+    d.ellipse((x - 4, y - 9, x + 4, y - 1), fill=c)  # サンタ
+    # 手綱
+    d.line((x + 10, y + 1, x + 52, y - 2), fill=(240, 224, 172, 160), width=1)
+    # トナカイ2頭
+    for rx in (x + 28, x + 48):
+        d.ellipse((rx - 6, y - 3, rx + 6, y + 4), fill=c)
+        d.ellipse((rx + 4, y - 8, rx + 10, y - 2), fill=c)
+        d.line((rx + 7, y - 8, rx + 10, y - 13), fill=c, width=1)
+        d.line((rx - 3, y + 3, rx - 5, y + 9), fill=c, width=1)
+        d.line((rx + 3, y + 3, rx + 5, y + 9), fill=c, width=1)
+    # 先頭トナカイの赤い鼻
+    d.ellipse((x + 57, y - 6, x + 60, y - 3), fill=(255, 72, 86, 255))
+
+
 def render_xmas_tree_gif(tree: TreeState) -> bytes:
-    """雪が降り電飾がきらめくサーバークリスマスツリーのアニメーションGIF（640x460）を生成する。"""
-    W, H = 640, 460
+    """オーロラ・電飾グロー・多層雪がきらめくリッチなクリスマスツリーGIF（720x520・12フレーム）を生成する。"""
+    W, H = 720, 520
     frames: list[Image.Image] = []
     lv = tree.level
 
-    # 固定の雪粒シード（フレームごとに下に移動＆左右にゆらぐ）
-    flake_count = min(140, 42 + tree.snow_power * 11)
+    # 3層パララックス雪粒
+    base_flakes = min(150, 55 + tree.snow_power * 10)
     rng = random.Random(20261224 + tree.guild_id % 997)
-    flakes = [
-        (rng.randint(0, W - 4), rng.randint(0, H - 4), rng.choice((2, 3, 4)), rng.randint(18, 38), rng.randint(-6, 6))
-        for _ in range(flake_count)
-    ]
+    flakes_far = [(rng.randint(0, W - 4), rng.randint(0, 440), 2, rng.randint(10, 18), rng.randint(-4, 4)) for _ in range(base_flakes // 2)]
+    flakes_mid = [(rng.randint(0, W - 6), rng.randint(0, 440), 3, rng.randint(18, 28), rng.randint(-7, 7)) for _ in range(base_flakes // 3)]
+    flakes_bokeh = [(rng.randint(0, W - 12), rng.randint(0, 440), rng.choice((6, 8, 10)), rng.randint(24, 38), rng.randint(-10, 10)) for _ in range(18 + tree.snow_power)]
+    stars = [(rng.randint(18, W - 18), rng.randint(60, 250), rng.choice((2, 3, 4)), i) for i, _ in enumerate(range(42))]
 
-    # ツリー上のオーナメント候補座標
     orn_spots = [
-        (320, 165), (295, 195), (345, 195), (275, 232), (320, 226), (365, 232),
-        (258, 268), (298, 265), (342, 265), (382, 268), (242, 304), (282, 302),
-        (320, 298), (358, 302), (398, 304), (268, 206), (372, 206), (250, 286),
-        (390, 286), (320, 184),
+        (360, 178), (332, 212), (388, 212), (308, 248), (360, 244), (412, 248),
+        (288, 286), (336, 284), (384, 284), (432, 286), (268, 326), (314, 324),
+        (360, 320), (406, 324), (452, 326), (252, 364), (298, 362), (344, 360),
+        (392, 362), (438, 362), (470, 364), (324, 194), (396, 194), (300, 304), (420, 304),
     ]
     orn_colors = [
-        (242, 54, 72), (255, 214, 72), (82, 216, 255), (255, 118, 198), (120, 246, 152),
+        (246, 58, 78), (255, 216, 76), (86, 224, 255), (255, 128, 206), (126, 248, 162),
     ]
-    visible_orns = min(len(orn_spots), max(2, tree.ornaments + 2))
+    visible_orns = min(len(orn_spots), max(6, tree.ornaments + 4))
 
-    for fidx in range(8):
-        img = Image.new("RGBA", (W, H), (12, 18, 44, 255))
+    # 静的背景ベース（夜空＋遠景の森＋雪原＋光反射）を事前作成して高速化
+    bg = Image.new("RGBA", (W, H), (8, 14, 36, 255))
+    bd = ImageDraw.Draw(bg)
+    for y in range(400):
+        t = y / 400
+        c = (int(6 + 18 * t), int(12 + 34 * t), int(36 + 64 * t), 255)
+        bd.line((0, y, W, y), fill=c)
+
+    # 遠景の雪化粧モミの木シルエット
+    for tx, th in ((46, 110), (96, 86), (144, 102), (576, 98), (628, 84), (674, 114)):
+        for step in range(3):
+            tw = 28 - step * 6
+            yb = 374 - step * (th // 4)
+            yt = yb - (th // 3 + 10)
+            bd.polygon([(tx, yt), (tx - tw, yb), (tx + tw, yb)], fill=(14, 46, 54, 255))
+            bd.line([(tx - tw + 4, yb - 2), (tx + tw - 4, yb - 2)], fill=(196, 228, 255, 160), width=2)
+
+    # 雪原の丘（2重レイヤーで奥行き）
+    bd.ellipse((-90, 344, 460, 500), fill=(200, 224, 248, 255))
+    bd.ellipse((270, 338, 810, 500), fill=(224, 240, 255, 255))
+    bd.rectangle((0, 405, W, H), fill=(224, 240, 255, 255))
+
+    # ツリー足元の温かい黄金グロー反射
+    ground_glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(ground_glow).ellipse((200, 362, 520, 444), fill=(255, 220, 128, 90))
+    ground_glow = ground_glow.filter(ImageFilter.GaussianBlur(18))
+    bg.alpha_composite(ground_glow)
+
+    # 満月グロー
+    moon_glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    md = ImageDraw.Draw(moon_glow)
+    md.ellipse((556, 62, 668, 174), fill=(255, 244, 186, 110))
+    moon_glow = moon_glow.filter(ImageFilter.GaussianBlur(16))
+    bg.alpha_composite(moon_glow)
+    ImageDraw.Draw(bg).ellipse((582, 88, 642, 148), fill=(255, 250, 218, 255))
+
+    for fidx in range(12):
+        img = bg.copy()
+
+        # ゆらめくソフトオーロラ
+        aur = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        ad = ImageDraw.Draw(aur)
+        sh = int((fidx - 6) * 9)
+        ad.ellipse((40 + sh, 28, 560 + sh, 162), fill=(58, 232, 198, 58 if lv >= 2 else 36))
+        ad.ellipse((150 - sh, 52, 620 - sh, 188), fill=(176, 112, 255, 52 if lv >= 3 else 30))
+        aur = aur.filter(ImageFilter.GaussianBlur(22))
+        img.alpha_composite(aur)
+
         d = ImageDraw.Draw(img)
 
-        # 夜空グラデーション
-        for y in range(340):
-            t = y / 340
-            c = (int(10 + 18 * t), int(16 + 34 * t), int(46 + 58 * t), 255)
-            d.line((0, y, W, y), fill=c)
+        # きらめく十字星
+        for sx, sy, sr, sidx in stars:
+            if (sidx + fidx) % 4 != 0:
+                _draw_sparkle(d, sx, sy, sr if (sidx + fidx) % 2 == 0 else max(1, sr - 1), (255, 250, 216, 235))
 
-        # 半透明オーロラ（Lv3以上で輝く）
-        if lv >= 3:
-            ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-            od = ImageDraw.Draw(ov)
-            shift = (fidx - 4) * 6
-            od.ellipse((80 + shift, 24, 560 + shift, 145), fill=(68, 224, 196, 42))
-            od.ellipse((150 - shift, 44, 490 - shift, 160), fill=(186, 118, 255, 36))
-            img.alpha_composite(ov)
-            d = ImageDraw.Draw(img)
+        # 月夜を駆けるサンタのそり（Lv2以上で出現）
+        if lv >= 2:
+            _draw_sleigh(d, 80 + fidx * 46, 116 + (fidx % 3) * 2)
 
-        # 満月
-        d.ellipse((520, 62, 578, 120), fill=(255, 248, 204, 255))
-
-        # 雪原の丘
-        d.ellipse((-80, 310, 420, 450), fill=(214, 232, 252, 255))
-        d.ellipse((240, 305, 740, 450), fill=(228, 242, 255, 255))
-        d.rectangle((0, 355, W, H), fill=(228, 242, 255, 255))
+        # 遠景の細雪
+        for fx, fy, fsz, fspd, fdrift in flakes_far:
+            nx = (fx + fidx * fdrift) % W
+            ny = (fy + fidx * fspd) % 445
+            d.rectangle((nx, ny, nx + fsz, ny + fsz), fill=(224, 240, 255, 185))
 
         # ツリーの幹
-        d.rectangle((302, 310, 338, 356), fill=(108, 64, 34, 255), outline=(64, 36, 18, 255), width=2)
+        d.rectangle((340, 356, 380, 412), fill=(102, 58, 28, 255), outline=(58, 30, 14, 255), width=2)
 
-        # クリスマスツリー本体（4段）
+        # 5段の立体クリスマスツリー
         tiers = (
-            (112, 322, 248),
-            (92, 274, 204),
-            (72, 228, 162),
-            (50, 184, 122),
+            (136, 378, 294),
+            (116, 330, 250),
+            (96, 284, 208),
+            (74, 238, 168),
+            (50, 194, 130),
         )
         for idx, (tw, y_bot, y_top) in enumerate(tiers):
-            green = (22, 108 + idx * 14, 58 + idx * 6, 255)
-            d.polygon([(320, y_top), (320 - tw, y_bot), (320 + tw, y_bot)], fill=green, outline=(14, 72, 38, 255))
-            # 枝先の積雪ハイライト
-            d.line([(320 - tw + 6, y_bot - 2), (320 + tw - 6, y_bot - 2)], fill=(224, 242, 255, 210), width=4)
+            dark_g = (14, 78 + idx * 10, 44 + idx * 5, 255)
+            mid_g = (24, 114 + idx * 12, 62 + idx * 6, 255)
+            d.polygon([(360, y_top), (360 - tw, y_bot), (360 + tw, y_bot)], fill=dark_g)
+            d.polygon([(360, y_top + 4), (360 - tw + 10, y_bot - 2), (360 + tw - 10, y_bot - 2)], fill=mid_g)
+            # 枝先のふんわり積雪
+            d.line([(360 - tw + 6, y_bot - 2), (360 + tw - 6, y_bot - 2)], fill=(230, 246, 255, 225), width=4)
 
-        # 頂上の星（点滅アニメーション）
-        star_r = 14 if fidx % 2 == 0 else 17
-        star_col = (255, 234, 96, 255) if fidx % 2 == 0 else (255, 252, 186, 255)
-        if lv >= 4:
-            ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-            ImageDraw.Draw(ov).ellipse((320 - 30, 114 - 30, 320 + 30, 114 + 30), fill=(255, 232, 108, 72))
-            img.alpha_composite(ov)
-            d = ImageDraw.Draw(img)
-        d.polygon(
-            [(320, 114 - star_r), (320 + star_r // 2, 114), (320, 114 + star_r), (320 - star_r // 2, 114)],
-            fill=star_col,
-        )
-        d.polygon(
-            [(320 - star_r, 114), (320, 114 - star_r // 2), (320 + star_r, 114), (320, 114 + star_r // 2)],
-            fill=star_col,
-        )
+        # 黄金のガーランド装飾（Lv2以上）
+        if lv >= 2:
+            for gy, gw in ((220, 48), (266, 72), (312, 96), (356, 118)):
+                pts = []
+                for step in range(9):
+                    t = step / 8
+                    gx = int(360 - gw + gw * 2 * t)
+                    sag = int(12 * (1 - (2 * t - 1) ** 2))
+                    pts.append((gx, gy + sag))
+                d.line(pts, fill=(255, 218, 96, 230), width=3)
 
-        # オーナメント＆点滅イルミネーション
+        # 電飾・頂上星の温かいグロー層
+        glow_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        gd = ImageDraw.Draw(glow_layer)
+        # 頂上星の放射グロー
+        star_pulse = 28 if fidx % 2 == 0 else 36
+        gd.ellipse((360 - star_pulse, 122 - star_pulse, 360 + star_pulse, 122 + star_pulse), fill=(255, 234, 112, 175))
         for i in range(visible_orns):
             ox, oy = orn_spots[i]
             col = orn_colors[(i + (fidx // 2 if lv >= 3 else 0)) % len(orn_colors)]
-            r = 6 if (i + fidx) % 2 == 0 else 5
-            d.ellipse((ox - r, oy - r, ox + r, oy + r), fill=(*col, 255), outline=(255, 255, 255, 220))
+            if (i + fidx) % 2 == 0:
+                gd.ellipse((ox - 13, oy - 13, ox + 13, oy + 13), fill=(*col, 150))
+        glow_layer = glow_layer.filter(ImageFilter.GaussianBlur(7))
+        img.alpha_composite(glow_layer)
+        d = ImageDraw.Draw(img)
 
-        # ツリー下のプレゼント箱（Lvに応じて増加）
+        # 頂上のベツレヘムの星
+        sr = 16 if fidx % 2 == 0 else 20
+        scol = (255, 238, 108, 255) if fidx % 2 == 0 else (255, 253, 206, 255)
+        d.polygon([(360, 122 - sr), (360 + sr // 3, 122), (360, 122 + sr), (360 - sr // 3, 122)], fill=scol)
+        d.polygon([(360 - sr, 122), (360, 122 - sr // 3), (360 + sr, 122), (360, 122 + sr // 3)], fill=scol)
+
+        # 光沢オーナメント玉
+        for i in range(visible_orns):
+            ox, oy = orn_spots[i]
+            col = orn_colors[(i + (fidx // 2 if lv >= 3 else 0)) % len(orn_colors)]
+            r = 7 if (i + fidx) % 2 == 0 else 6
+            d.ellipse((ox - r, oy - r, ox + r, oy + r), fill=(*col, 255), outline=(255, 255, 255, 210))
+            d.ellipse((ox - r + 2, oy - r + 2, ox - r + 5, oy - r + 5), fill=(255, 255, 255, 235))
+
+        # 豪華プレゼント箱（ツリー下）
         gifts = [
-            (242, 332, 36, 28, (224, 48, 66), (255, 224, 88)),
-            (366, 330, 38, 30, (62, 166, 238), (255, 255, 255)),
-            (200, 338, 30, 24, (74, 198, 112), (242, 54, 72)),
-            (412, 336, 32, 26, (246, 178, 56), (224, 48, 66)),
+            (272, 384, 42, 32, (226, 46, 68), (255, 226, 92)),
+            (404, 380, 44, 36, (58, 162, 238), (255, 255, 255)),
+            (226, 392, 34, 26, (68, 198, 114), (242, 54, 72)),
+            (454, 390, 36, 28, (248, 176, 54), (226, 46, 68)),
+            (320, 394, 32, 24, (176, 96, 236), (255, 232, 118)),
         ]
-        for gx, gy, gw, gh, box_c, rib_c in gifts[: min(4, lv)]:
-            d.rectangle((gx, gy, gx + gw, gy + gh), fill=(*box_c, 255), outline=(42, 26, 26, 255), width=2)
+        for gx, gy, gw, gh, box_c, rib_c in gifts[: min(5, lv + 1)]:
+            d.rounded_rectangle((gx, gy, gx + gw, gy + gh), radius=3, fill=(*box_c, 255), outline=(42, 24, 24, 255), width=2)
             d.rectangle((gx + gw // 2 - 3, gy, gx + gw // 2 + 3, gy + gh), fill=(*rib_c, 255))
             d.rectangle((gx, gy + gh // 2 - 3, gx + gw, gy + gh // 2 + 3), fill=(*rib_c, 255))
+            d.ellipse((gx + gw // 2 - 7, gy - 5, gx + gw // 2 + 1, gy + 2), fill=(*rib_c, 255))
+            d.ellipse((gx + gw // 2 - 1, gy - 5, gx + gw // 2 + 7, gy + 2), fill=(*rib_c, 255))
 
-        # 舞い降りる雪
-        for fx, fy, fsz, fspd, fdrift in flakes:
+        # 中景雪＆近景ふんわりボケ雪
+        for fx, fy, fsz, fspd, fdrift in flakes_mid:
             nx = (fx + fidx * fdrift) % W
-            ny = (fy + fidx * fspd) % 380
-            d.rectangle((nx, ny, nx + fsz, ny + fsz), fill=(246, 252, 255, 235))
+            ny = (fy + fidx * fspd) % 450
+            _draw_sparkle(d, nx, ny, fsz, (248, 253, 255, 240))
 
-        # 上部HUDバー
-        d.rounded_rectangle((16, 12, W - 16, 54), radius=8, fill=(14, 20, 42, 226), outline=(248, 214, 126, 255), width=2)
-        d.text((32, 33), _clean_text(f"Lv.{lv} {tree.stage_name}"), font=_font(17), fill=(255, 244, 198, 255), anchor="lm")
-        d.text((W - 32, 33), f"オーナメント: {tree.ornaments}個 | 雪Lv.{tree.snow_power}", font=_font(15), fill=(178, 236, 255, 255), anchor="rm")
+        bokeh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        bkd = ImageDraw.Draw(bokeh)
+        for fx, fy, fsz, fspd, fdrift in flakes_bokeh:
+            nx = (fx + fidx * fdrift) % W
+            ny = (fy + fidx * fspd) % 460
+            bkd.ellipse((nx, ny, nx + fsz, ny + fsz), fill=(255, 255, 255, 175))
+        bokeh = bokeh.filter(ImageFilter.GaussianBlur(2))
+        img.alpha_composite(bokeh)
 
-        # 下部メッセージバー
-        d.rounded_rectangle((16, 396, W - 16, 446), radius=8, fill=(14, 20, 42, 232), outline=(176, 228, 255, 255), width=2)
-        d.text((32, 421), _clean_text(tree.last_log)[:40], font=_font(16), fill=(255, 255, 255, 255), anchor="lm")
+        # フロストガラス風 上下HUDバー
+        hud = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        hd = ImageDraw.Draw(hud)
+        hd.rounded_rectangle((18, 14, W - 18, 58), radius=10, fill=(10, 18, 42, 212), outline=(252, 220, 128, 245), width=2)
+        hd.rounded_rectangle((18, 452, W - 18, 504), radius=10, fill=(10, 18, 42, 220), outline=(176, 232, 255, 245), width=2)
+        img.alpha_composite(hud)
+        d = ImageDraw.Draw(img)
+        d.text((36, 36), _clean_text(f"Lv.{lv} {tree.stage_name}"), font=_font(18), fill=(255, 246, 202, 255), anchor="lm")
+        d.text((W - 36, 36), f"オーナメント: {tree.ornaments}個 | 雪Lv.{tree.snow_power}", font=_font(16), fill=(182, 238, 255, 255), anchor="rm")
+        d.text((36, 478), _clean_text(tree.last_log)[:44], font=_font(17), fill=(255, 255, 255, 255), anchor="lm")
 
-        frames.append(img.convert("RGB").convert("P", palette=Image.Palette.ADAPTIVE, colors=128))
+        frames.append(img.convert("RGB").convert("P", palette=Image.Palette.ADAPTIVE, colors=192))
 
     out = io.BytesIO()
     frames[0].save(
@@ -583,7 +721,7 @@ def render_xmas_tree_gif(tree: TreeState) -> bytes:
         format="GIF",
         save_all=True,
         append_images=frames[1:],
-        duration=150,
+        duration=120,
         loop=0,
         optimize=True,
     )
@@ -591,33 +729,128 @@ def render_xmas_tree_gif(tree: TreeState) -> bytes:
 
 
 def render_snowfall_banner_gif(guild_name: str) -> bytes:
-    """サーバー全体に雪が降る幻想的なアニメーションGIF（640x240）を生成する。"""
-    W, H = 640, 240
+    """オーロラ・月夜サンタ・温かい雪村・3層ボケ雪が舞うリッチな雪景色GIF（760x320・12フレーム）を生成する。"""
+    W, H = 760, 320
     frames: list[Image.Image] = []
     rng = random.Random(hash(guild_name) & 0xFFFF)
-    flakes = [
-        (rng.randint(0, W - 4), rng.randint(0, H - 4), rng.choice((2, 3, 4, 5)), rng.randint(16, 34), rng.randint(-8, 8))
-        for _ in range(110)
-    ]
+
+    flakes_far = [(rng.randint(0, W - 4), rng.randint(0, H - 4), 2, rng.randint(10, 18), rng.randint(-4, 4)) for _ in range(70)]
+    flakes_mid = [(rng.randint(0, W - 6), rng.randint(0, H - 6), 3, rng.randint(18, 28), rng.randint(-7, 7)) for _ in range(42)]
+    flakes_bokeh = [(rng.randint(0, W - 12), rng.randint(0, H - 12), rng.choice((6, 8, 11)), rng.randint(24, 38), rng.randint(-10, 10)) for _ in range(28)]
+    stars = [(rng.randint(16, W - 16), rng.randint(12, 165), rng.choice((2, 3, 4)), i) for i, _ in enumerate(range(38))]
     clean_g = _clean_text(guild_name)[:20] or "サーバー"
 
-    for fidx in range(8):
-        img = Image.new("RGBA", (W, H), (14, 24, 58, 255))
+    # 静的ベース（冬空＋満月グロー＋森＋雪村コテージの温かい窓灯り）
+    bg = Image.new("RGBA", (W, H), (8, 14, 38, 255))
+    bd = ImageDraw.Draw(bg)
+    for y in range(H):
+        t = y / H
+        c = (int(6 + 20 * t), int(12 + 36 * t), int(38 + 68 * t), 255)
+        bd.line((0, y, W, y), fill=c)
+
+    # 満月と柔らかい光輪
+    moon_glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(moon_glow).ellipse((618, 12, 722, 116), fill=(255, 244, 184, 120))
+    moon_glow = moon_glow.filter(ImageFilter.GaussianBlur(16))
+    bg.alpha_composite(moon_glow)
+    ImageDraw.Draw(bg).ellipse((642, 34, 698, 90), fill=(255, 250, 218, 255))
+
+    # 左右の森シルエット
+    for tx, th in ((42, 108), (88, 84), (132, 96), (628, 92), (674, 82), (718, 112)):
+        for step in range(3):
+            tw = 26 - step * 6
+            yb = 264 - step * (th // 4)
+            yt = yb - (th // 3 + 10)
+            bd.polygon([(tx, yt), (tx - tw, yb), (tx + tw, yb)], fill=(14, 52, 58, 255))
+            bd.line([(tx - tw + 4, yb - 2), (tx + tw - 4, yb - 2)], fill=(208, 236, 255, 180), width=2)
+
+    # 雪原の丘
+    bd.ellipse((-70, 242, 450, 365), fill=(202, 226, 250, 255))
+    bd.ellipse((300, 236, 830, 365), fill=(228, 243, 255, 255))
+    bd.rectangle((0, 272, W, H), fill=(228, 243, 255, 255))
+
+    # 雪村の小さな家＆温かい窓の光
+    win_glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    wgd = ImageDraw.Draw(win_glow)
+    for hx, hy in ((164, 242), (558, 238)):
+        bd.rectangle((hx, hy, hx + 34, hy + 26), fill=(36, 44, 72, 255))
+        bd.polygon([(hx - 5, hy), (hx + 17, hy - 18), (hx + 39, hy)], fill=(226, 242, 255, 255))
+        bd.rectangle((hx + 7, hy + 8, hx + 15, hy + 16), fill=(255, 220, 108, 255))
+        bd.rectangle((hx + 20, hy + 8, hx + 28, hy + 16), fill=(255, 220, 108, 255))
+        wgd.ellipse((hx - 6, hy - 4, hx + 40, hy + 34), fill=(255, 206, 88, 120))
+    win_glow = win_glow.filter(ImageFilter.GaussianBlur(10))
+    bg.alpha_composite(win_glow)
+
+    for fidx in range(12):
+        img = bg.copy()
+
+        # ゆらめくソフトオーロラカーテン
+        aur = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        ad = ImageDraw.Draw(aur)
+        sh = (fidx - 6) * 10
+        ad.ellipse((40 + sh, -28, 620 + sh, 138), fill=(58, 234, 202, 62))
+        ad.ellipse((150 - sh, 6, 650 - sh, 166), fill=(176, 114, 255, 54))
+        aur = aur.filter(ImageFilter.GaussianBlur(22))
+        img.alpha_composite(aur)
+
         d = ImageDraw.Draw(img)
-        for y in range(H):
-            t = y / H
-            c = (int(12 + 26 * t), int(22 + 44 * t), int(56 + 68 * t), 255)
-            d.line((0, y, W, y), fill=c)
-        d.rectangle((0, 198, W, H), fill=(228, 242, 255, 255))
-        for fx, fy, fsz, fspd, fdrift in flakes:
+
+        # きらめく十字星＆流れ星
+        for sx, sy, sr, sidx in stars:
+            if (sidx + fidx) % 4 != 0:
+                _draw_sparkle(d, sx, sy, sr if (sidx + fidx) % 2 == 0 else max(1, sr - 1), (255, 250, 218, 240))
+        if 2 <= fidx <= 6:
+            stx = 120 + (fidx - 2) * 58
+            sty = 28 + (fidx - 2) * 14
+            d.line((stx - 32, sty - 8, stx, sty), fill=(255, 252, 224, 220), width=2)
+            _draw_sparkle(d, stx, sty, 4, (255, 255, 255, 255))
+
+        # 月夜を駆けるサンタとトナカイ
+        _draw_sleigh(d, 70 + fidx * 54, 62 + (fidx % 3) * 2)
+
+        # 遠景の細雪
+        for fx, fy, fsz, fspd, fdrift in flakes_far:
             nx = (fx + fidx * fdrift) % W
             ny = (fy + fidx * fspd) % H
-            d.rectangle((nx, ny, nx + fsz, ny + fsz), fill=(246, 252, 255, 240))
-        d.rounded_rectangle((46, 62, W - 46, 168), radius=12, fill=(12, 18, 42, 208), outline=(182, 232, 255, 255), width=2)
-        d.text((W // 2, 98), f"{clean_g} に聖夜の雪が降っています", font=_font(22), fill=(255, 246, 206, 255), anchor="mm")
-        d.text((W // 2, 136), "Merry Christmas!  /xmas tree でツリーを飾ろう", font=_font(16), fill=(182, 238, 255, 255), anchor="mm")
-        frames.append(img.convert("RGB").convert("P", palette=Image.Palette.ADAPTIVE, colors=128))
+            d.rectangle((nx, ny, nx + fsz, ny + fsz), fill=(224, 242, 255, 190))
+
+        # 中央フロストガラス・メッセージプレート（二重枠＋ドロップシャドウ文字）
+        plate = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        pd = ImageDraw.Draw(plate)
+        pd.rounded_rectangle((84, 88, W - 84, 222), radius=16, fill=(8, 16, 40, 202), outline=(252, 222, 134, 235), width=2)
+        pd.rounded_rectangle((90, 94, W - 90, 216), radius=12, outline=(172, 230, 255, 165), width=1)
+        img.alpha_composite(plate)
+        d = ImageDraw.Draw(img)
+
+        # プレート四隅の星飾り
+        for cx, cy in ((104, 108), (W - 104, 108), (104, 202), (W - 104, 202)):
+            _draw_sparkle(d, cx, cy, 4 if fidx % 2 == 0 else 3, (255, 232, 128, 255))
+
+        t1 = f"{clean_g} に聖夜の雪が降っています"
+        t2 = "Merry Christmas!  /xmas tree でツリーを飾ろう"
+        d.text((W // 2 + 2, 136 + 2), t1, font=_font(24), fill=(4, 8, 24, 200), anchor="mm")
+        d.text((W // 2, 136), t1, font=_font(24), fill=(255, 248, 210, 255), anchor="mm")
+        d.text((W // 2 + 1, 180 + 1), t2, font=_font(17), fill=(4, 8, 24, 200), anchor="mm")
+        d.text((W // 2, 180), t2, font=_font(17), fill=(182, 240, 255, 255), anchor="mm")
+
+        # 中景キラキラ雪結晶
+        for fx, fy, fsz, fspd, fdrift in flakes_mid:
+            nx = (fx + fidx * fdrift) % W
+            ny = (fy + fidx * fspd) % H
+            _draw_sparkle(d, nx, ny, fsz, (248, 253, 255, 242))
+
+        # 近景のふんわりボケ雪玉（立体感）
+        bokeh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        bkd = ImageDraw.Draw(bokeh)
+        for fx, fy, fsz, fspd, fdrift in flakes_bokeh:
+            nx = (fx + fidx * fdrift) % W
+            ny = (fy + fidx * fspd) % H
+            bkd.ellipse((nx, ny, nx + fsz, ny + fsz), fill=(255, 255, 255, 180))
+        bokeh = bokeh.filter(ImageFilter.GaussianBlur(2))
+        img.alpha_composite(bokeh)
+
+        frames.append(img.convert("RGB").convert("P", palette=Image.Palette.ADAPTIVE, colors=192))
 
     out = io.BytesIO()
-    frames[0].save(out, format="GIF", save_all=True, append_images=frames[1:], duration=140, loop=0, optimize=True)
+    frames[0].save(out, format="GIF", save_all=True, append_images=frames[1:], duration=110, loop=0, optimize=True)
     return out.getvalue()

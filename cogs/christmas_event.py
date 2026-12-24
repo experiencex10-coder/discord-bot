@@ -62,6 +62,25 @@ class XmasTreeView(discord.ui.View):
         await self.cog.handle_tree_gift(interaction)
 
 
+class XmasSnowOffView(discord.ui.View):
+    """雪景色GIFメッセージに付属するワンクリックOFF（削除）ボタン（Bot再起動後も動作）。"""
+
+    def __init__(self, cog: ChristmasEventCog) -> None:
+        super().__init__(timeout=None)
+        self.cog = cog
+
+    @discord.ui.button(label="雪景色GIFをOFF（消す）", style=discord.ButtonStyle.secondary, emoji="☀️", custom_id="xmas:snow:gif_off")
+    async def off_btn(self, interaction: discord.Interaction, _btn: discord.ui.Button) -> None:
+        if interaction.guild is None or interaction.message is None:
+            return
+        self.cog.store.remove_snow_message(interaction.guild.id, interaction.message.channel.id, interaction.message.id)
+        try:
+            await interaction.message.delete()
+            await interaction.response.send_message("☀️ 雪景色GIFをOFFにしました。", ephemeral=True)
+        except (discord.Forbidden, discord.HTTPException):
+            await interaction.response.send_message("⚠️ メッセージを削除できませんでした。", ephemeral=True)
+
+
 class XmasGiftView(discord.ui.View):
     """プレゼント開封後のサンタガチャ連打＆装飾品装着ボタン。"""
 
@@ -486,12 +505,27 @@ class ChristmasEventCog(
         embed, file = await self._render_tree_payload(t)
         await interaction.followup.send(embed=embed, file=file, view=XmasTreeView(self))
 
-    @app_commands.command(name="snow", description="サーバー全体に雪を降らせます（雪景色GIF／全チャンネル名に❄️付与＆元に戻す）")
+    async def _delete_snow_messages(self, guild: discord.Guild, channel_id: int | None = None) -> int:
+        targets = self.store.pop_snow_messages(guild.id, channel_id)
+        deleted = 0
+        for cid, mid in targets:
+            ch = guild.get_channel(cid)
+            if isinstance(ch, (discord.TextChannel, discord.Thread)):
+                try:
+                    msg = await ch.fetch_message(mid)
+                    await msg.delete()
+                    deleted += 1
+                except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                    pass
+        return deleted
+
+    @app_commands.command(name="snow", description="雪景色GIFの表示ON/OFFやサーバー全体スノーモードを切り替えます")
     @app_commands.choices(
         mode=[
-            app_commands.Choice(name="❄️ 雪景色GIFを降らせる（誰でもOK）", value="scene"),
-            app_commands.Choice(name="🌨️ サーバー全体スノーモード ON（管理者：全チャンネル名に❄️付与＋雪GIF）", value="on"),
-            app_commands.Choice(name="☀️ サーバー全体スノーモード OFF（管理者：元のチャンネル名に復元）", value="off"),
+            app_commands.Choice(name="❄️ 雪景色GIF ON（このチャンネルに表示）", value="gif_on"),
+            app_commands.Choice(name="☀️ 雪景色GIF OFF（このチャンネルの雪GIFを削除）", value="gif_off"),
+            app_commands.Choice(name="🌨️ サーバー全体スノーモード ON（管理者：全チャンネル名に❄️＋雪GIF）", value="on"),
+            app_commands.Choice(name="🌤️ サーバー全体スノーモード OFF（管理者：全チャンネル名復元＋雪GIF削除）", value="off"),
         ]
     )
     @app_commands.guild_only()
@@ -500,17 +534,28 @@ class ChristmasEventCog(
             return
         guild = interaction.guild
 
-        if mode.value == "scene":
+        if mode.value == "gif_on":
             await interaction.response.defer()
             gif_bytes = await asyncio.to_thread(render_snowfall_banner_gif, guild.name)
             file = discord.File(io.BytesIO(gif_bytes), filename=f"xmas_snow_{int(time.time() * 1000) % 100000}.gif")
             embed = discord.Embed(
                 title=f"❄️ {guild.name} に聖夜の雪が舞い降りました…",
-                description="白い雪がサーバー中を優しく包み込んでいます。メリークリスマス！🎄✨",
+                description="白い雪がサーバー中を優しく包み込んでいます。下のボタンまたは `/xmas snow mode:雪景色GIF OFF` でいつでも消せます。",
                 color=0xAED6F1,
             )
             embed.set_image(url=f"attachment://{file.filename}")
-            await interaction.followup.send(embed=embed, file=file)
+            sent = await interaction.followup.send(embed=embed, file=file, view=XmasSnowOffView(self), wait=True)
+            self.store.add_snow_message(guild.id, sent.channel.id, sent.id)
+            return
+
+        if mode.value == "gif_off":
+            await interaction.response.defer(ephemeral=True)
+            cid = interaction.channel.id if interaction.channel else None
+            deleted = await self._delete_snow_messages(guild, channel_id=cid)
+            if deleted > 0:
+                await interaction.followup.send(f"☀️ このチャンネルの雪景色GIF（**{deleted}件**）をOFFにして削除しました。", ephemeral=True)
+            else:
+                await interaction.followup.send("ℹ️ このチャンネルに表示中の雪景色GIFはありません。", ephemeral=True)
             return
 
         if not interaction.user.guild_permissions.manage_channels:
@@ -541,12 +586,13 @@ class ChristmasEventCog(
                 title="🌨️ サーバー全体スノーモード ON！",
                 description=(
                     f"**{changed} 個のチャンネル** に ❄️ の雪を降らせました！\n"
-                    "クリスマスが終わったら `/xmas snow mode:OFF` で元のチャンネル名に一括復元できます。"
+                    "クリスマスが終わったら `/xmas snow mode:サーバー全体スノーモード OFF` でチャンネル名復元＆雪景色GIFを一括削除できます。"
                 ),
                 color=0x85C1E9,
             )
             embed.set_image(url=f"attachment://{file.filename}")
-            await interaction.followup.send(embed=embed, file=file)
+            sent = await interaction.followup.send(embed=embed, file=file, view=XmasSnowOffView(self), wait=True)
+            self.store.add_snow_message(guild.id, sent.channel.id, sent.id)
         else:
             saved = self.store.pop_snow_channels(guild.id)
             restored = 0
@@ -559,16 +605,18 @@ class ChristmasEventCog(
                         await asyncio.sleep(0.35)
                     except (discord.Forbidden, discord.HTTPException):
                         pass
+            deleted_gifs = await self._delete_snow_messages(guild, channel_id=None)
             try:
                 await self.bot.change_presence(activity=discord.Game(name="サーバー管理 | /room_panel"))
             except Exception:
                 pass
             await interaction.followup.send(
-                f"☀️ サーバー全体スノーモードを OFF にし、**{restored} 個のチャンネル名** を元に戻しました！"
+                f"☀️ サーバー全体スノーモードを OFF にしました！（チャンネル名 **{restored}個** 復元 / 雪景色GIF **{deleted_gifs}件** 削除）"
             )
 
 
 async def setup(bot: commands.Bot) -> None:
     cog = ChristmasEventCog(bot)
     bot.add_view(XmasTreeView(cog))
+    bot.add_view(XmasSnowOffView(cog))
     await bot.add_cog(cog)
