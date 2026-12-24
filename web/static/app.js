@@ -707,19 +707,45 @@ function initSiteBgm() {
   const volSlider = document.getElementById("bgmVol");
   if (!audio || !toggleBtn || !trackSel || !volSlider) return;
 
-  const savedTrack = localStorage.getItem("myroom_bgm_track") || "server_bgm.mp3";
+  const allTracks = [...trackSel.options]
+    .map((o) => o.value)
+    .filter((v) => v && v !== "__random__");
+
+  const savedTrack = localStorage.getItem("myroom_bgm_track") || "__random__";
   const savedVol = Number(localStorage.getItem("myroom_bgm_vol") ?? "35");
   const mutedPref = localStorage.getItem("myroom_bgm_muted") === "1";
 
   if ([...trackSel.options].some((o) => o.value === savedTrack)) {
     trackSel.value = savedTrack;
+  } else {
+    trackSel.value = "__random__";
   }
-  audio.src = `/bgm/${trackSel.value}`;
+
+  let currentFile = "";
+  let userMuted = mutedPref;
+
+  function pickRandomTrack(exclude) {
+    const pool = allTracks.length > 1 ? allTracks.filter((f) => f !== exclude) : allTracks;
+    return pool[Math.floor(Math.random() * pool.length)] || "server_bgm.mp3";
+  }
+
+  function loadTrack(forceNext = false) {
+    if (trackSel.value === "__random__") {
+      audio.loop = false;
+      if (!currentFile || forceNext) {
+        currentFile = pickRandomTrack(currentFile);
+      }
+    } else {
+      audio.loop = true;
+      currentFile = trackSel.value;
+    }
+    audio.src = `/bgm/${currentFile}`;
+  }
+
   const clampedVol = Number.isFinite(savedVol) ? Math.max(0, Math.min(100, savedVol)) : 35;
   volSlider.value = String(clampedVol);
   audio.volume = clampedVol / 100;
-
-  let userMuted = mutedPref;
+  loadTrack(true);
 
   function syncUi() {
     const playing = !audio.paused && !userMuted && audio.volume > 0;
@@ -739,6 +765,13 @@ function initSiteBgm() {
     }
     syncUi();
   }
+
+  audio.addEventListener("ended", async () => {
+    if (trackSel.value === "__random__" && !userMuted) {
+      loadTrack(true);
+      await tryPlay();
+    }
+  });
 
   toggleBtn.addEventListener("click", async (e) => {
     e.stopPropagation();
@@ -761,7 +794,7 @@ function initSiteBgm() {
 
   trackSel.addEventListener("change", async () => {
     localStorage.setItem("myroom_bgm_track", trackSel.value);
-    audio.src = `/bgm/${trackSel.value}`;
+    loadTrack(true);
     if (!userMuted) {
       await tryPlay();
     }
