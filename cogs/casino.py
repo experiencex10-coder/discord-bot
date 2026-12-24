@@ -143,7 +143,7 @@ class BlackjackView(discord.ui.View):
     async def double_btn(self, interaction: discord.Interaction, _btn: discord.ui.Button) -> None:
         if self.finished:
             return
-        ok, cur = self.cog._room_store().spend_coins(self.guild_id, self.owner_id, self.bet)
+        ok, cur = self.cog._room_store().deduct_coins(self.guild_id, self.owner_id, self.bet)
         if not ok:
             await interaction.response.send_message(f"ダブルダウンに必要なコイン（{self.bet}）が足りません（所持 {cur}）。", ephemeral=True)
             return
@@ -255,7 +255,7 @@ class CasinoCog(
     def _validate_and_bet(self, guild_id: int, user_id: int, bet: int) -> tuple[bool, str]:
         if bet < MIN_BET or bet > MAX_BET:
             return False, f"賭け金は **{MIN_BET}〜{MAX_BET} コイン** の範囲で指定してください。"
-        ok, bal = self._room_store().spend_coins(guild_id, user_id, bet)
+        ok, bal = self._room_store().deduct_coins(guild_id, user_id, bet)
         if not ok:
             return False, f"コインが足りません！（必要: {bet} / 所持: **{bal}**）"
         return True, ""

@@ -50,6 +50,23 @@ function furnitureSvg(id) {
   return FURN_SVG[KIND_SVG[kind] || "plant"] || "";
 }
 
+const ACCESSORY_SVG = {
+  ribbon: `<svg viewBox="0 0 80 56"><ellipse cx="28" cy="24" rx="12" ry="8" fill="#ec7096"/><ellipse cx="52" cy="24" rx="12" ry="8" fill="#ec7096"/><rect x="36" y="20" width="8" height="8" rx="2" fill="#c44876"/><rect x="37" y="28" width="6" height="16" fill="#ec7096"/></svg>`,
+  flower: `<svg viewBox="0 0 80 56"><circle cx="40" cy="18" r="7" fill="#ffa8c4"/><circle cx="30" cy="26" r="7" fill="#ffa8c4"/><circle cx="50" cy="26" r="7" fill="#ffa8c4"/><circle cx="40" cy="26" r="5" fill="#ffdc60"/><rect x="38" y="32" width="4" height="12" fill="#5ca860"/></svg>`,
+  glasses: `<svg viewBox="0 0 80 56"><rect x="12" y="18" width="22" height="18" rx="4" fill="#2a2434"/><rect x="46" y="18" width="22" height="18" rx="4" fill="#2a2434"/><rect x="16" y="22" width="14" height="10" fill="#b0d6e8"/><rect x="50" y="22" width="14" height="10" fill="#b0d6e8"/><rect x="34" y="25" width="12" height="4" fill="#2a2434"/></svg>`,
+  monocle: `<svg viewBox="0 0 80 56"><circle cx="40" cy="24" r="14" fill="#dcb848"/><circle cx="40" cy="24" r="9" fill="#c4e2f0"/><rect x="50" y="34" width="4" height="14" fill="#dcb848"/></svg>`,
+  bell: `<svg viewBox="0 0 80 56"><rect x="28" y="16" width="24" height="8" rx="3" fill="#c44848"/><circle cx="40" cy="32" r="10" fill="#ecc440"/><rect x="38" y="38" width="4" height="4" fill="#b08424"/></svg>`,
+  bowtie: `<svg viewBox="0 0 80 56"><polygon points="16,18 36,28 16,38" fill="#384e8c"/><polygon points="64,18 44,28 64,38" fill="#384e8c"/><rect x="34" y="22" width="12" height="12" rx="2" fill="#243260"/></svg>`,
+  brooch: `<svg viewBox="0 0 80 56"><polygon points="40,10 46,24 62,24 50,34 54,48 40,40 26,48 30,34 18,24 34,24" fill="#f0d050"/></svg>`,
+  cape: `<svg viewBox="0 0 80 56"><path d="M18 16 H62 L70 46 H10 Z" fill="#6c348a"/><rect x="18" y="16" width="44" height="5" fill="#e4be4e"/><circle cx="40" cy="24" r="4" fill="#e4be4e"/></svg>`,
+  crown: `<svg viewBox="0 0 80 56"><polygon points="14,36 14,20 26,30 40,12 54,30 66,20 66,36" fill="#e8c448"/><rect x="14" y="36" width="52" height="8" fill="#b88c28"/><circle cx="40" cy="28" r="3" fill="#78c4ff"/></svg>`,
+  tiara: `<svg viewBox="0 0 80 56"><path d="M16 34 Q40 18 64 34" fill="none" stroke="#dce4f5" stroke-width="4"/><circle cx="40" cy="20" r="7" fill="#f4ecb4"/><circle cx="40" cy="20" r="3" fill="#a8d6ff"/></svg>`,
+};
+
+function accessorySvg(id) {
+  return ACCESSORY_SVG[id] || ACCESSORY_SVG.ribbon;
+}
+
 const state = {
   page: "home",
   boot: null,
@@ -60,6 +77,7 @@ const state = {
   draft: [],
   shopCat: "all",
   visitQuery: "",
+  petShop: false,
 };
 
 const app = document.getElementById("app");
@@ -167,18 +185,17 @@ function renderRoomStage(room, editable) {
 }
 
 function renderLogin() {
-  const setup = new URLSearchParams(location.search).get("login") === "setup";
   app.innerHTML = `
     <section class="hero">
       <h2>おかえりなさい</h2>
-      <p>月明かりの下で、自分の部屋を飾れます。Discordでログインすると、パネルと同じマイルームが使えます。コインはVC接続で貯まります。</p>
+      <p>月明かりの下で、自分の部屋を飾れます。サーバーの人は、パネルのリンクから入れます。コインはVC接続で貯まります。</p>
       <div class="actions">
-        <button class="btn" id="loginBtn">Discordでログイン</button>
+        <button class="btn" id="loginBtn">ログイン</button>
         ${state.boot.preview ? '<button class="btn secondary" id="previewBtn">プレビューで見る</button>' : ""}
       </div>
-      ${setup || !state.boot.login_ready ? "<p class='help'>Discordログインには Developer Portal の Client Secret と Redirect URL の設定が必要です。</p>" : ""}
+      <p class="help" id="loginHelp">ログインを押すと番号が出ます。Discordのパネルでログイン確認を押し、その番号を入れてください。</p>
     </section>`;
-  document.getElementById("loginBtn").onclick = () => { location.href = "/auth/login"; };
+  document.getElementById("loginBtn").onclick = startHomepageLogin;
   const preview = document.getElementById("previewBtn");
   if (preview) {
     preview.onclick = async () => {
@@ -186,6 +203,29 @@ function renderLogin() {
       await load();
     };
   }
+}
+
+async function startHomepageLogin() {
+  const data = await api("/auth/start", { method: "POST", body: "{}" });
+  if (!data.ok) {
+    toast(data.error || "ログインを始められませんでした。");
+    return;
+  }
+  const help = document.getElementById("loginHelp");
+  if (help) help.textContent = `番号は ${data.code} です。Discordのパネルでログイン確認を押し、この番号を入れてください。`;
+  const started = Date.now();
+  const timer = setInterval(async () => {
+    if (Date.now() - started > 10 * 60 * 1000) {
+      clearInterval(timer);
+      if (help) help.textContent = "番号の期限が切れました。もう一度ログインを押してください。";
+      return;
+    }
+    const status = await api(`/api/login-status?ticket=${encodeURIComponent(data.ticket)}`);
+    if (status.ready) {
+      clearInterval(timer);
+      await load();
+    }
+  }, 1500);
 }
 
 function renderHome() {
@@ -209,7 +249,11 @@ function renderShop() {
   app.innerHTML = `<section class="hero"><h2>家具ショップ</h2><p>所持コイン ${state.room.coins} 。VCにいると1分ごとに ${state.boot.coins_per_minute} コイン増えます。安い家具から高級家具まであります。</p></section>`;
   const cats = document.createElement("div");
   cats.className = "chips";
-  const catEntries = [["all", "すべて"], ...Object.entries(state.boot.categories || {})];
+  const catEntries = [["all", "すべて"], ...Object.entries(state.boot.categories || {}), ["petacc", "ペット装飾"]];
+  if (state.shopCat === "petacc") {
+    renderAccessoryShop();
+    return;
+  }
   cats.innerHTML = catEntries.map(([id, label]) => `<button class="chip ${state.shopCat===id?"active":""}" data-cat="${id}">${label}</button>`).join("");
   cats.querySelectorAll("button").forEach((btn) => {
     btn.onclick = () => { state.shopCat = btn.dataset.cat; renderShop(); };
@@ -227,6 +271,46 @@ function renderShop() {
     btn.textContent = "購入";
     btn.onclick = async () => {
       const data = await api("/api/buy", { method: "POST", body: JSON.stringify({ item_id: id }) });
+      toast(data.message || data.error);
+      if (data.room) { state.room = data.room; render(); }
+    };
+    card.appendChild(btn);
+    grid.appendChild(card);
+  });
+  app.appendChild(grid);
+}
+
+function renderAccessoryShop() {
+  app.innerHTML = `<section class="hero"><h2>ペット装飾ショップ</h2><p>所持コイン ${state.room.coins} 。ペットの装飾品は家具より少し高めです。買ったあとはペット画面でつけられます。</p></section>`;
+  const cats = document.createElement("div");
+  cats.className = "chips";
+  const catEntries = [["all", "すべて"], ...Object.entries(state.boot.categories || {}), ["petacc", "ペット装飾"]];
+  cats.innerHTML = catEntries.map(([id, label]) => `<button class="chip ${state.shopCat===id?"active":""}" data-cat="${id}">${label}</button>`).join("");
+  cats.querySelectorAll("button").forEach((btn) => {
+    btn.onclick = () => { state.shopCat = btn.dataset.cat; renderShop(); };
+  });
+  app.appendChild(cats);
+  if (!state.room.pet_owned) {
+    const empty = document.createElement("article");
+    empty.className = "card";
+    empty.innerHTML = `<h3>先にペットを迎えてください</h3><p>Discordのペットパネルから迎えられます。</p>`;
+    app.appendChild(empty);
+    return;
+  }
+  const owned = state.room.accessories || {};
+  const grid = document.createElement("div");
+  grid.className = "grid";
+  Object.entries(state.boot.accessories || {}).forEach(([id, item]) => {
+    const card = document.createElement("article");
+    card.className = "card";
+    const slot = state.boot.accessory_slots?.[item.slot] || item.slot;
+    card.innerHTML = `${accessorySvg(id)}<div class="rarity">${item.rarity}</div><h3>${item.name}</h3><p>${item.price} コイン / ${slot}</p>`;
+    const btn = document.createElement("button");
+    btn.className = "btn";
+    btn.textContent = owned[id] ? "所持済み" : "購入";
+    btn.disabled = Boolean(owned[id]);
+    btn.onclick = async () => {
+      const data = await api("/api/pet/accessory/buy", { method: "POST", body: JSON.stringify({ item_id: id }) });
       toast(data.message || data.error);
       if (data.room) { state.room = data.room; render(); }
     };
@@ -262,6 +346,13 @@ function renderInventory() {
     const card = document.createElement("article");
     card.className = "card";
     card.innerHTML = `${furnitureSvg(id)}<h3>${state.boot.items[id]?.name || id}</h3><p>${qty} こ</p>`;
+    grid.appendChild(card);
+  });
+  Object.entries(state.room.accessories || {}).forEach(([id, qty]) => {
+    if (qty <= 0) return;
+    const card = document.createElement("article");
+    card.className = "card";
+    card.innerHTML = `${accessorySvg(id)}<h3>${state.boot.accessories?.[id]?.name || id}</h3><p>ペットの装飾品</p>`;
     grid.appendChild(card);
   });
   app.appendChild(grid);
@@ -345,21 +436,56 @@ function renderEditorKeepDraft() {
 function renderPet() {
   const pet = state.room.pet_owned;
   app.innerHTML = `<section class="hero"><h2>ペット</h2><p>${pet ? `${pet.name} / Lv.${pet.level} ${pet.form}` : "まだペットがいません。Discordのペットパネルから迎えられます。"}</p></section>`;
-  if (pet) {
-    const card = document.createElement("article");
-    card.className = "card";
-    card.innerHTML = `<img src="${pet.image}" alt="${pet.name}" style="width:140px"><h3>${pet.name}</h3><p>${pet.species_name}</p>`;
-    const btn = document.createElement("button");
-    btn.className = "btn";
-    btn.textContent = state.room.pet_placed ? "部屋から戻す" : "部屋に置く";
-    btn.onclick = async () => {
-      const data = await api("/api/pet", { method: "POST", body: JSON.stringify({ placed: !state.room.pet_placed }) });
-      toast(data.error || "ペットの配置を変えました。");
-      if (data.room) { state.room = data.room; render(); }
-    };
-    card.appendChild(btn);
-    app.appendChild(card);
-  }
+  if (!pet) return;
+  const card = document.createElement("article");
+  card.className = "card pet-card";
+  const worn = (pet.equipped || []).map((id) => state.boot.accessories?.[id]?.name || id);
+  card.innerHTML = `<img class="pet-preview" src="${pet.image}" alt="${pet.name}"><h3>${pet.name}</h3><p>${pet.species_name}</p><p>かざり: ${worn.length ? worn.join("、") : "なし"}</p>`;
+  const btn = document.createElement("button");
+  btn.className = "btn";
+  btn.textContent = state.room.pet_placed ? "部屋から戻す" : "部屋に置く";
+  btn.onclick = async () => {
+    const data = await api("/api/pet", { method: "POST", body: JSON.stringify({ placed: !state.room.pet_placed }) });
+    toast(data.error || "ペットの配置を変えました。");
+    if (data.room) { state.room = data.room; render(); }
+  };
+  card.appendChild(btn);
+  app.appendChild(card);
+
+  const shopHead = document.createElement("section");
+  shopHead.className = "hero";
+  shopHead.innerHTML = `<h2>装飾ショップ</h2><p>所持コイン ${state.room.coins} 。同じ場所には1つだけつけられます。</p>`;
+  app.appendChild(shopHead);
+  const owned = state.room.accessories || {};
+  const grid = document.createElement("div");
+  grid.className = "grid";
+  Object.entries(state.boot.accessories || {}).forEach(([id, item]) => {
+    const itemCard = document.createElement("article");
+    itemCard.className = "card";
+    const slot = state.boot.accessory_slots?.[item.slot] || item.slot;
+    const wearing = (pet.equipped || []).includes(id);
+    itemCard.innerHTML = `${accessorySvg(id)}<div class="rarity">${item.rarity}</div><h3>${item.name}</h3><p>${owned[id] ? (wearing ? "つけています" : "持っています") : `${item.price} コイン`} / ${slot}</p>`;
+    const action = document.createElement("button");
+    action.className = "btn";
+    if (!owned[id]) {
+      action.textContent = "購入";
+      action.onclick = async () => {
+        const data = await api("/api/pet/accessory/buy", { method: "POST", body: JSON.stringify({ item_id: id }) });
+        toast(data.message || data.error);
+        if (data.room) { state.room = data.room; render(); }
+      };
+    } else {
+      action.textContent = wearing ? "外す" : "つける";
+      action.onclick = async () => {
+        const data = await api("/api/pet/accessory/equip", { method: "POST", body: JSON.stringify({ item_id: id }) });
+        toast(data.message || data.error);
+        if (data.room) { state.room = data.room; render(); }
+      };
+    }
+    itemCard.appendChild(action);
+    grid.appendChild(itemCard);
+  });
+  app.appendChild(grid);
 }
 
 function renderCommunity() {

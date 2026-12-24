@@ -192,7 +192,7 @@ class TradeCog(
             await interaction.response.send_message("自分の出品は購入できません（取り下げは `/trade cancel`）。", ephemeral=True)
             return
 
-        ok, bal = self._room_store().spend_coins(gid, buyer_id, target.price)
+        ok, bal = self._room_store().deduct_coins(gid, buyer_id, target.price)
         if not ok:
             await interaction.response.send_message(f"コインが足りません（必要: {target.price} / 所持: **{bal}**）。", ephemeral=True)
             return

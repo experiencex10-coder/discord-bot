@@ -8,7 +8,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 from utils.myroom import FLOORS, ITEMS, SLOT_XY, SLOTS, THEME_LOOKS, WALLPAPERS
-from utils.pet_image import sprite_path
+from utils.pet_image import dressed_sprite
 
 FONT_JP_BOLD = Path(r"C:\Windows\Fonts\YuGothB.ttc")
 FONT_JP = Path(r"C:\Windows\Fonts\YuGothM.ttc")
@@ -213,8 +213,10 @@ def render_room_image(
     placements: dict[str, str] | list[dict],
     pet_species: str | None = None,
     pet_level: int = 1,
+    pet_accessories: tuple[str, ...] | list[str] | None = None,
     pair_pet_species: str | None = None,
     pair_pet_level: int = 1,
+    pair_pet_accessories: tuple[str, ...] | list[str] | None = None,
     wallpaper: str | None = None,
     floor: str | None = None,
 ) -> bytes:
@@ -304,18 +306,23 @@ def render_room_image(
         label = str(ITEMS.get(item_id, {}).get("name", item_id))
         draw.text((x - 28, y + 28), label, font=font_small, fill=(50, 40, 36))
 
-    def paste_pet(species: str, level: int, box: tuple[int, int]) -> None:
-        path = sprite_path(species, level)
-        if not path.exists():
+    def paste_pet(
+        species: str,
+        level: int,
+        box: tuple[int, int],
+        accessories: tuple[str, ...] | list[str] | None = None,
+    ) -> None:
+        try:
+            sprite = dressed_sprite(species, level, accessories)
+        except FileNotFoundError:
             return
-        sprite = Image.open(path).convert("RGBA")
         sprite = sprite.resize((96, 96), Image.Resampling.NEAREST)
         image.paste(sprite, box, sprite)
 
     if pet_species:
-        paste_pet(pet_species, pet_level, (272, 348))
+        paste_pet(pet_species, pet_level, (272, 348), pet_accessories)
     if pair_pet_species:
-        paste_pet(pair_pet_species, pair_pet_level, (360, 348))
+        paste_pet(pair_pet_species, pair_pet_level, (360, 348), pair_pet_accessories)
 
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")

@@ -188,7 +188,7 @@ class RoomVisitView(discord.ui.View):
         if interaction.guild is None:
             return
         rstore = self.cog._room_store()
-        ok, bal = rstore.spend_coins(interaction.guild.id, self.visitor_id, 30)
+        ok, bal = rstore.deduct_coins(interaction.guild.id, self.visitor_id, 30)
         if not ok:
             await interaction.response.send_message(f"コインが足りません（必要: 30 / 所持: {bal}）。", ephemeral=True)
             return

@@ -302,7 +302,14 @@ main { max-width: 1080px; margin: 0 auto; padding: 16px 16px calc(var(--dock-spa
   bottom: 8%;
   transform: translateX(-50%);
   pointer-events: none;
+  image-rendering: pixelated;
 }
+.pet-preview {
+  width: 180px;
+  image-rendering: pixelated;
+}
+.pet-card { text-align: center; }
+.card svg { width: 72px; height: 56px; display: block; }
 .tray {
   display: flex; gap: 8px; overflow-x: auto; padding: 12px 2px 4px;
 }

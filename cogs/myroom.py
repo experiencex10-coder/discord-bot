@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import io
 import logging
-import os
 import re
 import time
 
@@ -34,18 +33,11 @@ from utils.myroom import (
     slot_limit,
 )
 from utils.myroom_image import render_room_image
+from utils.homepage import homepage_url
 from utils.pairs import get_partner
 from utils.pets import PetStore
 
 logger = logging.getLogger("discord_bot")
-
-
-def homepage_url() -> str:
-    raw = os.getenv("HOMEPAGE_URL", "").strip()
-    if raw:
-        return raw.rstrip("/")
-    port = os.getenv("HOMEPAGE_PORT", "8080").strip() or "8080"
-    return f"http://127.0.0.1:{port}"
 
 PANEL_ACTIONS = (
     ("home", "マイルーム", discord.ButtonStyle.primary),
@@ -56,6 +48,7 @@ PANEL_ACTIONS = (
     ("pair", "ペアルーム", discord.ButtonStyle.secondary),
     ("gacha", "ガチャ", discord.ButtonStyle.success),
     ("coins", "コイン", discord.ButtonStyle.secondary),
+    ("login", "ログイン確認", discord.ButtonStyle.secondary),
 )
 
 
@@ -65,8 +58,21 @@ def panel_embed() -> discord.Embed:
         description=(
             "自分の部屋を飾ったり、家具を買ったり、指定した人の部屋を訪問したり、家具をプレゼントできます。\n"
             "パネルでもホームページでも使えます。\n"
+            f"ホームページ: {homepage_url()}\n"
             f"コインはボイスチャンネルにいると **1分ごとに {COINS_PER_MINUTE}** 貯まります。\n"
             f"家具は **100〜800コイン**、ガチャは **1回 {GACHA_COST}コイン** です。"
+        ),
+        color=0xE8A0B8,
+    )
+
+
+def site_panel_embed() -> discord.Embed:
+    return discord.Embed(
+        title="ホームページ",
+        description=(
+            "サーバーの人は、下のリンクからマイルームのホームページに入れます。\n"
+            f"{homepage_url()}\n"
+            "開いたら **ログイン** を押し、出た番号をこのパネルの **ログイン確認** に入れてください。"
         ),
         color=0xE8A0B8,
     )
@@ -78,11 +84,24 @@ def panel_view() -> discord.ui.View:
         view.add_item(MyRoomPanelButton(action))
     view.add_item(
         discord.ui.Button(
-            label="ホームページ",
+            label="ホームページを開く",
             style=discord.ButtonStyle.link,
             url=homepage_url(),
         )
     )
+    return view
+
+
+def site_panel_view() -> discord.ui.View:
+    view = discord.ui.View(timeout=None)
+    view.add_item(
+        discord.ui.Button(
+            label="ホームページを開く",
+            style=discord.ButtonStyle.link,
+            url=homepage_url(),
+        )
+    )
+    view.add_item(MyRoomPanelButton("login"))
     return view
 
 
@@ -92,7 +111,7 @@ def room_file(image: bytes) -> discord.File:
 
 class MyRoomPanelButton(
     discord.ui.DynamicItem[discord.ui.Button],
-    template=r"myroom:panel:(?P<action>home|shop|deco|visit|gift|pair|gacha|coins)",
+    template=r"myroom:panel:(?P<action>home|shop|deco|visit|gift|pair|gacha|coins|login)",
 ):
     def __init__(self, action: str) -> None:
         self.action = action
@@ -121,6 +140,29 @@ class MyRoomPanelButton(
             await interaction.response.send_message("マイルームを利用できません。", ephemeral=True)
             return
         await cog.handle_panel(interaction, self.action)
+
+
+class HomepageLoginModal(discord.ui.Modal, title="ホームページのログイン確認"):
+    code = discord.ui.TextInput(label="ホームページに出た番号", max_length=6, min_length=6, required=True)
+
+    def __init__(self, cog: MyRoomCog) -> None:
+        super().__init__()
+        self.cog = cog
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if interaction.guild is None or not isinstance(interaction.user, discord.Member):
+            await interaction.response.send_message("サーバー内でのみ使えます。", ephemeral=True)
+            return
+        if self.cog.store.confirm_homepage_login(str(self.code.value), interaction.user.id):
+            await interaction.response.send_message(
+                "ログインを確認しました。ホームページに戻ると入れます。",
+                ephemeral=True,
+            )
+            return
+        await interaction.response.send_message(
+            "番号が違うか、期限が切れています。ホームページでもう一度ログインを押してください。",
+            ephemeral=True,
+        )
 
 
 class RenameModal(discord.ui.Modal, title="部屋の名前"):
@@ -703,30 +745,31 @@ class MyRoomCog(commands.GroupCog, group_name="myroom", group_description="マ�
         name = f"{getattr(user, 'display_name', user.name)}の部屋"
         return self.store.ensure_room(guild.id, user.id, name)
 
-    def _pet_info(self, guild_id: int, user_id: int) -> tuple[str | None, int]:
+    def _pet_info(self, guild_id: int, user_id: int) -> tuple[str | None, int, tuple[str, ...]]:
         pet = self.pets.get(guild_id, user_id)
         if pet is None:
-            return None, 1
-        return pet.species, pet.level
+            return None, 1, ()
+        return pet.species, pet.level, pet.equipped
 
     def _room_image(self, guild: discord.Guild, owner: discord.abc.User, room: Room) -> bytes:
-        species, level = (None, 1)
+        species, level, accessories = (None, 1, ())
         if room.pet_placed and room.level >= 4:
-            species, level = self._pet_info(guild.id, owner.id)
+            species, level, accessories = self._pet_info(guild.id, owner.id)
         return render_room_image(
             title=room.name,
             theme=room.theme,
             placements=self.store.placed_items(guild.id, owner.id),
             pet_species=species,
             pet_level=level,
+            pet_accessories=accessories,
             wallpaper=room.wallpaper,
             floor=room.floor,
         )
 
     def _pair_image(self, guild: discord.Guild, user_id: int, partner_id: int) -> tuple[str, bytes]:
         name, theme = self.store.ensure_pair_room(guild.id, user_id, partner_id)
-        left_species, left_level = self._pet_info(guild.id, user_id)
-        right_species, right_level = self._pet_info(guild.id, partner_id)
+        left_species, left_level, left_accessories = self._pet_info(guild.id, user_id)
+        right_species, right_level, right_accessories = self._pet_info(guild.id, partner_id)
         wallpaper, floor = THEME_LOOKS.get(theme, THEME_LOOKS["pink"])
         image = render_room_image(
             title=name,
@@ -734,8 +777,10 @@ class MyRoomCog(commands.GroupCog, group_name="myroom", group_description="マ�
             placements=self.store.pair_placed_items(guild.id, user_id, partner_id),
             pet_species=left_species,
             pet_level=left_level,
+            pet_accessories=left_accessories,
             pair_pet_species=right_species,
             pair_pet_level=right_level,
+            pair_pet_accessories=right_accessories,
             wallpaper=wallpaper,
             floor=floor,
         )
@@ -811,6 +856,9 @@ class MyRoomCog(commands.GroupCog, group_name="myroom", group_description="マ�
             return
         if action == "gacha":
             await self.show_gacha(interaction)
+            return
+        if action == "login":
+            await interaction.response.send_modal(HomepageLoginModal(self))
             return
         await self.show_coins(interaction)
 
@@ -1048,18 +1096,39 @@ class MyRoomCog(commands.GroupCog, group_name="myroom", group_description="マ�
         sent = await interaction.channel.send(embed=panel_embed(), view=panel_view())
         self.store.save_panel(interaction.guild.id, sent.channel.id, sent.id)
 
+    @app_commands.command(name="sitepanel", description="ホームページのリンクパネルを設置します")
+    @app_commands.default_permissions(administrator=True)
+    @app_commands.guild_only()
+    async def sitepanel(self, interaction: discord.Interaction) -> None:
+        if interaction.guild is None or not isinstance(interaction.channel, (discord.TextChannel, discord.Thread)):
+            await interaction.response.send_message("テキストチャンネルで設置してください。", ephemeral=True)
+            return
+        if not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message("設置できるのは管理者だけです。", ephemeral=True)
+            return
+        await interaction.response.send_message("ホームページのパネルを設置しました。", ephemeral=True)
+        sent = await interaction.channel.send(embed=site_panel_embed(), view=site_panel_view())
+        self.store.save_site_panel(interaction.guild.id, sent.channel.id, sent.id)
+
     @app_commands.command(name="home", description="自分のマイルームを見ます")
     @app_commands.guild_only()
     async def home(self, interaction: discord.Interaction) -> None:
         await self.show_home(interaction)
 
-    @app_commands.command(name="site", description="マイルームのホームページを開きます")
-    @app_commands.guild_only()
-    async def site(self, interaction: discord.Interaction) -> None:
+    async def show_site(self, interaction: discord.Interaction) -> None:
         homepage = homepage_url()
         view = discord.ui.View()
         view.add_item(discord.ui.Button(label="ホームページを開く", style=discord.ButtonStyle.link, url=homepage))
-        await interaction.response.send_message("ホームページでもマイルームを使えます。", view=view, ephemeral=True)
+        await interaction.response.send_message(
+            f"ホームページでもマイルームを使えます。\n{homepage}\n開いたらログインを押し、パネルのログイン確認に番号を入れてください。",
+            view=view,
+            ephemeral=True,
+        )
+
+    @app_commands.command(name="site", description="マイルームのホームページを開きます")
+    @app_commands.guild_only()
+    async def site(self, interaction: discord.Interaction) -> None:
+        await self.show_site(interaction)
 
     @app_commands.command(name="coins", description="所持コインを見ます")
     @app_commands.guild_only()
@@ -1129,17 +1198,27 @@ class MyRoomCog(commands.GroupCog, group_name="myroom", group_description="マ�
                     continue
                 self.store.ensure_room(guild.id, member.id, f"{member.display_name}の部屋")
             panel = self.store.get_panel(guild.id)
-            if panel is None:
+            if panel is not None:
+                channel_id, message_id = panel
+                channel = guild.get_channel(channel_id)
+                if isinstance(channel, (discord.TextChannel, discord.Thread)):
+                    try:
+                        message = await channel.fetch_message(message_id)
+                        await message.edit(embed=panel_embed(), view=panel_view())
+                    except discord.HTTPException:
+                        logger.warning("マイルームパネルを復元できませんでした guild=%s", guild.id)
+            site_panel = self.store.get_site_panel(guild.id)
+            if site_panel is None:
                 continue
-            channel_id, message_id = panel
+            channel_id, message_id = site_panel
             channel = guild.get_channel(channel_id)
             if not isinstance(channel, (discord.TextChannel, discord.Thread)):
                 continue
             try:
                 message = await channel.fetch_message(message_id)
-                await message.edit(embed=panel_embed(), view=panel_view())
+                await message.edit(embed=site_panel_embed(), view=site_panel_view())
             except discord.HTTPException:
-                logger.warning("マイルームパネルを復元できませんでした guild=%s", guild.id)
+                logger.warning("ホームページパネルを復元できませんでした guild=%s", guild.id)
 
 
 async def setup(bot: commands.Bot) -> None:

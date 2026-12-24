@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import os
+import threading
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -15,5 +15,17 @@ app = create_app()
 
 
 if __name__ == "__main__":
-    port = int(os.getenv("HOMEPAGE_PORT", "8080"))
-    app.run(host="0.0.0.0", port=port, debug=False)
+    from utils.homepage import homepage_port, homepage_url, start_public_tunnel, wait_for_homepage
+
+    port = homepage_port()
+    thread = threading.Thread(
+        target=lambda: app.run(host="0.0.0.0", port=port, debug=False, use_reloader=False, threaded=True),
+        name="homepage",
+        daemon=True,
+    )
+    thread.start()
+    if not wait_for_homepage(port):
+        raise SystemExit("ホームページを起動できませんでした。")
+    public = start_public_tunnel()
+    print(f"ホームページ: {public or homepage_url()}", flush=True)
+    thread.join()

@@ -298,6 +298,18 @@ CREATE TABLE IF NOT EXISTS panels (
     channel_id INTEGER NOT NULL,
     message_id INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS site_panels (
+    guild_id INTEGER PRIMARY KEY,
+    channel_id INTEGER NOT NULL,
+    message_id INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS homepage_logins (
+    ticket TEXT PRIMARY KEY,
+    code TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    user_id INTEGER,
+    confirmed_at REAL
+);
 """
 
 
@@ -522,7 +534,7 @@ class RoomStore:
         return updated if updated is not None else room
 
     def add_coins(self, guild_id: int, user_id: int, amount: int, default_name: str = "マイルーム") -> int:
-        """マイクラ等の他機能からマイルームの所持コインを直接加算する。"""
+        """マイクラ・ミニゲーム等の他機能からマイルームの所持コインを直接加算する。"""
         gain = max(0, int(amount))
         room = self.ensure_room(guild_id, user_id, default_name)
         if gain <= 0:
@@ -540,7 +552,7 @@ class RoomStore:
             self._conn.commit()
         return new_coins
 
-    def spend_coins(
+    def deduct_coins(
         self, guild_id: int, user_id: int, amount: int, default_name: str = "マイルーム"
     ) -> tuple[bool, int]:
         """マイルームの所持コインを消費する。残高不足時は (False, 現在残高) を返す。"""
@@ -624,6 +636,38 @@ class RoomStore:
             )
             self._conn.commit()
         return True, f"{item['name']} を買いました。"
+
+    def spend_coins(self, guild_id: int, user_id: int, amount: int) -> tuple[bool, str]:
+        amount = int(amount)
+        if amount <= 0:
+            return False, "金額が正しくありません。"
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT coins FROM rooms WHERE guild_id = ? AND user_id = ?",
+                (guild_id, user_id),
+            ).fetchone()
+            if row is None:
+                return False, "先にマイルームを開いてください。"
+            coins = int(row[0])
+            if coins < amount:
+                return False, f"コインが足りません。必要 {amount}、所持 {coins} です。"
+            self._conn.execute(
+                "UPDATE rooms SET coins = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                (coins - amount, time.time(), guild_id, user_id),
+            )
+            self._conn.commit()
+        return True, ""
+
+    def refund_coins(self, guild_id: int, user_id: int, amount: int) -> None:
+        amount = int(amount)
+        if amount <= 0:
+            return
+        with self._lock:
+            self._conn.execute(
+                "UPDATE rooms SET coins = coins + ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                (amount, time.time(), guild_id, user_id),
+            )
+            self._conn.commit()
 
     def gift_item(self, guild_id: int, from_id: int, to_id: int, item_id: str) -> tuple[bool, str]:
         if from_id == to_id:
@@ -1013,6 +1057,91 @@ class RoomStore:
         if row is None:
             return None
         return int(row[0]), int(row[1])
+
+    def save_site_panel(self, guild_id: int, channel_id: int, message_id: int) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO site_panels (guild_id, channel_id, message_id) VALUES (?, ?, ?)
+                ON CONFLICT(guild_id) DO UPDATE SET channel_id = excluded.channel_id, message_id = excluded.message_id
+                """,
+                (guild_id, channel_id, message_id),
+            )
+            self._conn.commit()
+
+    def get_site_panel(self, guild_id: int) -> tuple[int, int] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT channel_id, message_id FROM site_panels WHERE guild_id = ?",
+                (guild_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return int(row[0]), int(row[1])
+
+    def create_homepage_login(self) -> tuple[str, str]:
+        import secrets
+        import time
+
+        ticket = secrets.token_urlsafe(18)
+        now = time.time()
+        with self._lock:
+            self._conn.execute("DELETE FROM homepage_logins WHERE created_at < ?", (now - 600,))
+            for _ in range(20):
+                code = f"{secrets.randbelow(1000000):06d}"
+                exists = self._conn.execute(
+                    "SELECT 1 FROM homepage_logins WHERE code = ? AND user_id IS NULL",
+                    (code,),
+                ).fetchone()
+                if exists is None:
+                    self._conn.execute(
+                        "INSERT INTO homepage_logins (ticket, code, created_at) VALUES (?, ?, ?)",
+                        (ticket, code, now),
+                    )
+                    self._conn.commit()
+                    return ticket, code
+        raise RuntimeError("ログイン番号を作れませんでした。")
+
+    def confirm_homepage_login(self, code: str, user_id: int) -> bool:
+        import time
+
+        cleaned = "".join(ch for ch in code if ch.isdigit())
+        if len(cleaned) != 6:
+            return False
+        now = time.time()
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT ticket FROM homepage_logins
+                WHERE code = ? AND user_id IS NULL AND created_at >= ?
+                """,
+                (cleaned, now - 600),
+            ).fetchone()
+            if row is None:
+                return False
+            self._conn.execute(
+                "UPDATE homepage_logins SET user_id = ?, confirmed_at = ? WHERE ticket = ?",
+                (user_id, now, row[0]),
+            )
+            self._conn.commit()
+        return True
+
+    def homepage_login_user(self, ticket: str) -> int | None:
+        import time
+
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT user_id FROM homepage_logins
+                WHERE ticket = ? AND user_id IS NOT NULL AND created_at >= ?
+                """,
+                (ticket, time.time() - 600),
+            ).fetchone()
+            if row is None:
+                return None
+            self._conn.execute("DELETE FROM homepage_logins WHERE ticket = ?", (ticket,))
+            self._conn.commit()
+        return int(row[0])
 
     def _next_free_slot(self, used: set[str]) -> str:
         index = 1

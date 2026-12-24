@@ -1,7 +1,9 @@
 import asyncio
 import logging
 import os
+import socket
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -172,6 +174,48 @@ async def on_app_command_error(
         logger.warning("エラーメッセージを返せませんでした", exc_info=True)
 
 
+def _homepage_port_open(port: int) -> bool:
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    probe.settimeout(0.3)
+    try:
+        return probe.connect_ex(("127.0.0.1", port)) == 0
+    finally:
+        probe.close()
+
+
+def start_homepage() -> None:
+    if os.getenv("HOMEPAGE_AUTOSTART", "1").strip().lower() in {"0", "false", "no"}:
+        return
+    try:
+        from utils.homepage import homepage_port, homepage_url, start_public_tunnel, wait_for_homepage
+
+        port = homepage_port()
+        if not _homepage_port_open(port):
+            def run() -> None:
+                try:
+                    from web.app import create_app
+
+                    create_app().run(host="0.0.0.0", port=port, debug=False, use_reloader=False, threaded=True)
+                except Exception:
+                    logger.warning("ホームページサーバーの起動に失敗しました（flask 未導入等の可能性）", exc_info=True)
+
+            threading.Thread(target=run, name="homepage", daemon=True).start()
+            if not wait_for_homepage(port):
+                logger.warning("ホームページの起動を確認できませんでした")
+                return
+            logger.info("ホームページを起動しました")
+        else:
+            logger.info("ホームページはすでに起動しています")
+
+        public = start_public_tunnel()
+        if public:
+            logger.info("ホームページの公開URL: %s", public)
+        else:
+            logger.warning("公開URLを用意できませんでした。いまの住所: %s", homepage_url())
+    except Exception:
+        logger.warning("ホームページ自動起動をスキップしました", exc_info=True)
+
+
 def main() -> None:
     token = os.getenv("DISCORD_TOKEN", "").strip()
     if not token or token == "your_bot_token_here":
@@ -182,6 +226,7 @@ def main() -> None:
         )
         sys.exit(1)
 
+    start_homepage()
     bot.run(token)
 
 

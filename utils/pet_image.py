@@ -821,3 +821,25 @@ def render_final_evolution_card(
     out = io.BytesIO()
     canvas.convert("RGB").save(out, format="PNG", compress_level=3)
     return out.getvalue()
+
+
+def dressed_sprite(
+    species: str,
+    level: int,
+    accessories: dict[str, str] | str | None = None,
+    *,
+    size: int = 220,
+) -> Image.Image:
+    """マイルーム描画用のペットスプライト（装飾品対応の互換関数）。"""
+    key = species if species in SPECIES_KEYS else "dog"
+    stage = evolution_stage(level)
+    sprite = _fit_sprite(key, level, size)
+    acc_key: str | None = None
+    if isinstance(accessories, str):
+        acc_key = accessories
+    elif isinstance(accessories, dict):
+        for val in accessories.values():
+            if val:
+                acc_key = str(val)
+                break
+    return _apply_accessory(sprite, acc_key, species=key, stage=stage)

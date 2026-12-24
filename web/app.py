@@ -5,12 +5,14 @@ from __future__ import annotations
 import os
 import secrets
 from functools import wraps
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import urlencode
 
 import requests
-from flask import Flask, jsonify, redirect, request, send_from_directory, session, url_for
+from flask import Flask, jsonify, redirect, request, send_file, send_from_directory, session, url_for
 
+from utils.homepage import homepage_url, read_enter_token
 from utils.myroom import (
     CATEGORIES,
     COINS_PER_MINUTE,
@@ -32,7 +34,8 @@ from utils.myroom import (
     slot_limit,
 )
 from utils.pairs import get_partner
-from utils.pets import SPECIES, PetStore, evolution_stage, growth_stage
+from utils.pet_image import render_pet_image
+from utils.pets import ACCESSORIES, ACCESSORY_SLOTS, SPECIES, PetStore, evolution_stage, growth_stage
 
 ROOT = Path(__file__).resolve().parent.parent
 PET_DIR = ROOT / "assets" / "pets"
@@ -45,7 +48,7 @@ def _guild_id() -> int:
 
 
 def _homepage_url() -> str:
-    return os.getenv("HOMEPAGE_URL", "http://127.0.0.1:8080").rstrip("/")
+    return homepage_url()
 
 
 def _preview_enabled() -> bool:
@@ -107,13 +110,15 @@ def create_app() -> Flask:
             return None
         stage = evolution_stage(pet.level)
         species = pet.species if pet.species in SPECIES else "dog"
+        worn = ",".join(pet.equipped)
         return {
             "name": pet.name,
             "species": species,
             "species_name": SPECIES[species]["name"],
             "level": pet.level,
             "form": growth_stage(pet.level, species),
-            "image": f"/pets/{species}_lv{stage}.png",
+            "equipped": list(pet.equipped),
+            "image": f"/pet-look/{user_id}.png?v={pet.level}-{worn}",
         }
 
     def room_payload(user_id: int, viewer_id: int | None = None) -> dict:
@@ -141,6 +146,7 @@ def create_app() -> Flask:
             "visits": store.visit_count(guild_id, user_id),
             "placed": store.placed_items(guild_id, user_id),
             "inventory": store.inventory(guild_id, user_id),
+            "accessories": pets.accessory_bag(guild_id, user_id),
             "pet": pet,
             "pet_owned": pet_payload(user_id),
             "pet_placed": room.pet_placed,
@@ -189,6 +195,61 @@ def create_app() -> Flask:
     @app.get("/pets/<path:filename>")
     def pet_file(filename: str):
         return send_from_directory(PET_DIR, filename)
+
+    @app.get("/pet-look/<user_id>.png")
+    @login_required
+    def pet_look(user_id: str):
+        user = current_user()
+        assert user is not None
+        try:
+            owner_id = int(user_id)
+        except ValueError:
+            return jsonify({"ok": False, "error": "ペットが見つかりません。"}), 404
+        viewer_id = int(user["id"])
+        if owner_id != viewer_id and not can_visit(owner_id, viewer_id):
+            partner_ok = False
+            try:
+                from utils.pairs import get_partner as _partner
+                partner_ok = _partner(_guild_id(), viewer_id) == owner_id
+            except Exception:
+                partner_ok = False
+            if not partner_ok:
+                return jsonify({"ok": False, "error": "このペットはいま見られません。"}), 403
+        pet = pets.get(_guild_id(), owner_id)
+        if pet is None:
+            return jsonify({"ok": False, "error": "ペットがいません。"}), 404
+        species = pet.species if pet.species in SPECIES else "dog"
+        image = render_pet_image(species, pet.level, pet.equipped)
+        return send_file(BytesIO(image), mimetype="image/png")
+
+    @app.get("/auth/enter")
+    def auth_enter():
+        user_id = read_enter_token(request.args.get("token", ""))
+        if user_id is None:
+            return redirect("/?login=failed")
+        if not member_in_guild(user_id):
+            return redirect("/?login=guild")
+        name = "ゲスト"
+        avatar = ""
+        token = os.getenv("DISCORD_TOKEN", "").strip()
+        if token:
+            try:
+                user_res = requests.get(
+                    f"{DISCORD_API}/users/{user_id}",
+                    headers={"Authorization": f"Bot {token}"},
+                    timeout=10,
+                )
+                if user_res.ok:
+                    info = user_res.json()
+                    name = info.get("global_name") or info.get("username") or name
+                    avatar_hash = info.get("avatar")
+                    if avatar_hash:
+                        avatar = f"https://cdn.discordapp.com/avatars/{user_id}/{avatar_hash}.png"
+            except (requests.RequestException, ValueError):
+                pass
+        session["user"] = {"id": str(user_id), "name": name, "avatar": avatar}
+        ensure_user_room(session["user"])
+        return redirect("/")
 
     @app.get("/auth/login")
     def auth_login():
@@ -261,6 +322,43 @@ def create_app() -> Flask:
             store.add_vc_rewards(_guild_id(), 1, 60 * 120, "プレビューの部屋")
         return jsonify({"ok": True})
 
+    @app.post("/auth/start")
+    def auth_start():
+        ticket, code = store.create_homepage_login()
+        return jsonify({"ok": True, "ticket": ticket, "code": code})
+
+    @app.get("/api/login-status")
+    def login_status():
+        ticket = request.args.get("ticket", "").strip()
+        if not ticket:
+            return jsonify({"ok": False, "error": "ログイン番号がありません。"}), 400
+        user_id = store.homepage_login_user(ticket)
+        if user_id is None:
+            return jsonify({"ok": True, "ready": False})
+        if not member_in_guild(user_id):
+            return jsonify({"ok": False, "error": "このサーバーのメンバーだけが入れます。"}), 403
+        name = "ゲスト"
+        avatar = ""
+        token = os.getenv("DISCORD_TOKEN", "").strip()
+        if token:
+            try:
+                user_res = requests.get(
+                    f"{DISCORD_API}/users/{user_id}",
+                    headers={"Authorization": f"Bot {token}"},
+                    timeout=10,
+                )
+                if user_res.ok:
+                    info = user_res.json()
+                    name = info.get("global_name") or info.get("username") or name
+                    avatar_hash = info.get("avatar")
+                    if avatar_hash:
+                        avatar = f"https://cdn.discordapp.com/avatars/{user_id}/{avatar_hash}.png"
+            except (requests.RequestException, ValueError):
+                pass
+        session["user"] = {"id": str(user_id), "name": name, "avatar": avatar}
+        ensure_user_room(session["user"])
+        return jsonify({"ok": True, "ready": True})
+
     @app.post("/auth/logout")
     def auth_logout():
         session.clear()
@@ -285,6 +383,8 @@ def create_app() -> Flask:
             "floors": FLOORS,
             "categories": CATEGORIES,
             "layouts": {key: {"name": info["name"]} for key, info in LAYOUTS.items()},
+            "accessories": ACCESSORIES,
+            "accessory_slots": ACCESSORY_SLOTS,
             "visibility": VISIBILITY,
             "user": user,
         }
@@ -422,6 +522,48 @@ def create_app() -> Flask:
         placed = bool((request.json or {}).get("placed"))
         store.update_room(_guild_id(), int(user["id"]), pet_placed=int(placed))
         return jsonify({"ok": True, "room": room_payload(int(user["id"]), int(user["id"]))})
+
+    @app.post("/api/pet/accessory/buy")
+    @login_required
+    def api_pet_accessory_buy():
+        user = current_user()
+        assert user is not None
+        ensure_user_room(user)
+        item_id = str((request.json or {}).get("item_id", ""))
+        item = ACCESSORIES.get(item_id)
+        if item is None:
+            return jsonify({"ok": False, "error": "その装飾品はありません。"})
+        if pets.get(_guild_id(), int(user["id"])) is None:
+            return jsonify({"ok": False, "error": "先にペットを迎えてください。"})
+        if pets.accessory_bag(_guild_id(), int(user["id"])).get(item_id, 0) > 0:
+            return jsonify({"ok": False, "error": f"{item['name']} はもう持っています。"})
+        price = int(item["price"])
+        ok, message = store.spend_coins(_guild_id(), int(user["id"]), price)
+        if not ok:
+            return jsonify({"ok": False, "error": message, "room": room_payload(int(user["id"]), int(user["id"]))})
+        added, add_message = pets.add_accessory(_guild_id(), int(user["id"]), item_id)
+        if not added:
+            store.refund_coins(_guild_id(), int(user["id"]), price)
+            return jsonify({"ok": False, "error": add_message, "room": room_payload(int(user["id"]), int(user["id"]))})
+        return jsonify({"ok": True, "message": add_message, "room": room_payload(int(user["id"]), int(user["id"]))})
+
+    @app.post("/api/pet/accessory/equip")
+    @login_required
+    def api_pet_accessory_equip():
+        user = current_user()
+        assert user is not None
+        item_id = str((request.json or {}).get("item_id", ""))
+        ok, message = pets.equip_accessory(_guild_id(), int(user["id"]), item_id)
+        return jsonify({"ok": ok, "message": message, "error": None if ok else message, "room": room_payload(int(user["id"]), int(user["id"]))})
+
+    @app.post("/api/pet/accessory/unequip")
+    @login_required
+    def api_pet_accessory_unequip():
+        user = current_user()
+        assert user is not None
+        slot = str((request.json or {}).get("slot", ""))
+        ok, message = pets.unequip_slot(_guild_id(), int(user["id"]), slot)
+        return jsonify({"ok": ok, "message": message, "error": None if ok else message, "room": room_payload(int(user["id"]), int(user["id"]))})
 
     @app.get("/api/community")
     @login_required
