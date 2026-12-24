@@ -14,7 +14,7 @@ from discord.ext import commands
 logger = logging.getLogger("discord_bot.bgm")
 
 BGM_DIR = Path(__file__).resolve().parent.parent / "assets" / "bgm"
-DEFAULT_VOLUME = 0.25
+DEFAULT_VOLUME = 0.50
 
 BGM_TRACKS: dict[str, dict[str, str]] = {
     "main": {
@@ -131,6 +131,7 @@ class BgmCog(
         self._volumes: dict[int, float] = {}
         self._current_track: dict[int, str] = {}
         self._looping: set[int] = set()
+        self._play_gen: dict[int, int] = {}
 
     def _get_volume(self, guild_id: int) -> float:
         return self._volumes.get(guild_id, DEFAULT_VOLUME)
@@ -151,17 +152,24 @@ class BgmCog(
         )
         return discord.PCMVolumeTransformer(raw, volume=self._get_volume(guild_id))
 
-    def _start_playback(self, guild: discord.Guild, vc: discord.VoiceClient, track_key: str, ffmpeg_exe: str) -> None:
+    async def _start_playback(self, guild: discord.Guild, vc: discord.VoiceClient, track_key: str, ffmpeg_exe: str) -> None:
         self._current_track[guild.id] = track_key
+        gen = self._play_gen.get(guild.id, 0) + 1
+        self._play_gen[guild.id] = gen
         self._looping.discard(guild.id)
         if vc.is_playing() or vc.is_paused():
             vc.stop()
+            await asyncio.sleep(0.3)
         self._looping.add(guild.id)
 
         def _after(err: Exception | None) -> None:
             if err:
-                logger.warning("BGM再生中にエラーが発生しました (guild=%s): %s", guild.id, err)
-            if guild.id in self._looping and vc.is_connected() and self._get_track_key(guild.id) == track_key:
+                logger.error("BGM再生中にエラーが発生しました (guild=%s): %s", guild.id, err)
+            if (
+                guild.id in self._looping
+                and self._play_gen.get(guild.id) == gen
+                and vc.is_connected()
+            ):
                 try:
                     src = self._build_source(guild.id, track_key, ffmpeg_exe)
                     vc.play(src, after=_after)
@@ -170,6 +178,15 @@ class BgmCog(
 
         source = self._build_source(guild.id, track_key, ffmpeg_exe)
         vc.play(source, after=_after)
+        logger.info(
+            "BGM再生開始: guild=%s vc=%s track=%s opus=%s is_playing=%s ffmpeg=%s",
+            guild.id,
+            vc.channel,
+            track_key,
+            discord.opus.is_loaded(),
+            vc.is_playing(),
+            ffmpeg_exe,
+        )
 
     async def start_bgm(
         self,
@@ -223,6 +240,15 @@ class BgmCog(
                 )
                 return
 
+        if guild.me is not None:
+            perms = target_vc.permissions_for(guild.me)
+            if not perms.connect or not perms.speak:
+                await interaction.response.send_message(
+                    f"❌ Botに {target_vc.mention} での **「接続」または「発言」権限** がありません。チャンネル権限を確認してください。",
+                    ephemeral=True,
+                )
+                return
+
         if volume_percent is not None:
             self._volumes[guild.id] = max(0.05, min(1.0, volume_percent / 100.0))
 
@@ -232,18 +258,21 @@ class BgmCog(
             if vc is not None and isinstance(vc, discord.VoiceClient):
                 if vc.channel != target_vc:
                     await vc.move_to(target_vc)
+                    await asyncio.sleep(0.35)
             else:
                 vc = await target_vc.connect(timeout=15.0, reconnect=True)
+                await asyncio.sleep(0.45)
         except Exception as e:
             logger.exception("VC接続に失敗しました")
             await interaction.followup.send(f"❌ ボイスチャンネルに接続できませんでした: {e}", ephemeral=True)
             return
 
-        self._start_playback(guild, vc, chosen, ffmpeg_exe)
+        await self._start_playback(guild, vc, chosen, ffmpeg_exe)
         info = BGM_TRACKS[chosen]
         vol_pct = int(round(self._get_volume(guild.id) * 100))
+        state_note = "再生中" if vc.is_playing() else "⚠️ 再生開始に失敗した可能性があります（コンソールログを確認してください）"
         await interaction.followup.send(
-            f"{info['emoji']} **{target_vc.mention}** で **『{info['name']}』** をループ再生開始しました！（音量: **{vol_pct}%**）",
+            f"{info['emoji']} **{target_vc.mention}** で **『{info['name']}』** をループ再生開始しました！（音量: **{vol_pct}%** / 状態: {state_note}）",
             ephemeral=True,
         )
 
