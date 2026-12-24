@@ -163,12 +163,14 @@ async def _create_temp_room(
     if is_private:
         control_view.add_item(RoomInviteButton(channel_id=channel.id))
         control_view.add_item(RoomRevokeButton(channel_id=channel.id))
+    control_view.add_item(RoomRenameButton(channel_id=channel.id))
     control_view.add_item(RoomDeleteButton(channel_id=channel.id))
 
     if room_type == "text":
         desc = (
             f"{interaction.user.mention} が一時テキスト部屋を作成しました。\n"
-            "使い終わったら下のボタン、または `/room_delete` で削除できます。"
+            "• 下の **「✏️ 部屋名を変更」** ボタンから部屋名を変更できます。\n"
+            "• 使い終わったら **「🗑️ 部屋を削除」** または `/room_delete` で削除できます。"
         )
         title = f"💬 {channel.name}"
         color = discord.Color.teal()
@@ -176,6 +178,7 @@ async def _create_temp_room(
         desc = (
             f"{interaction.user.mention} が **個室（プライベートVC）** を作成しました。\n"
             "• 下の **「➕ メンバーを招待」** ボタンから入室を許可するメンバーを選べます。\n"
+            "• **「✏️ 部屋名を変更」** ボタンから部屋名を変更できます。\n"
             "• 全員が退出すると自動で削除されます。"
         )
         title = f"🔒 {channel.name}"
@@ -184,7 +187,8 @@ async def _create_temp_room(
         limit_text = f"{user_limit}人" if user_limit > 0 else "無制限"
         desc = (
             f"{interaction.user.mention} が一時ボイス部屋を作成しました（人数制限: {limit_text}）。\n"
-            "全員が退出すると自動で削除されます。手動で削除したい場合は下のボタンを押してください。"
+            "• 下の **「✏️ 部屋名を変更」** ボタンから部屋名を変更できます。\n"
+            "• 全員が退出すると自動で削除されます。手動で削除したい場合は下のボタンを押してください。"
         )
         title = f"🎙️ {channel.name}"
         color = discord.Color.teal()
@@ -455,16 +459,171 @@ class RoomPresetButton(
 
         is_private = self.mode == "private"
         prefix = "🔒 個室" if is_private else self.room_label
-        room_name = f"{prefix}｜{interaction.user.display_name}"
+        default_name = f"{prefix}｜{interaction.user.display_name}"[:90]
+        await interaction.response.send_modal(
+            RoomCreateModal(
+                default_name=default_name,
+                category=category,
+                user_limit=self.limit,
+                allowed_role_ids=allowed_role_ids if allowed_role_ids else None,
+                is_private=is_private,
+            )
+        )
+
+
+class RoomCreateModal(discord.ui.Modal, title="部屋を作成（部屋名を設定）"):
+    """VC作成パネルのボタンを押した際に部屋名を入力・編集できるモーダル。"""
+
+    def __init__(
+        self,
+        *,
+        default_name: str,
+        category: discord.CategoryChannel | None,
+        user_limit: int,
+        allowed_role_ids: list[int] | None,
+        is_private: bool,
+    ) -> None:
+        super().__init__()
+        self.category = category
+        self.user_limit = user_limit
+        self.allowed_role_ids = allowed_role_ids
+        self.is_private = is_private
+        self.room_name_input = discord.ui.TextInput(
+            label="部屋名（そのまま送信で初期名になります）",
+            default=default_name[:90],
+            placeholder="例: 雑談ルーム / ゲーム通話",
+            required=True,
+            max_length=90,
+        )
+        self.add_item(self.room_name_input)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
         await _create_temp_room(
             interaction=interaction,
             room_type="voice",
-            name=room_name,
-            category=category,
-            user_limit=self.limit,
-            allowed_role_ids=allowed_role_ids if allowed_role_ids else None,
-            is_private=is_private,
+            name=str(self.room_name_input.value),
+            category=self.category,
+            user_limit=self.user_limit,
+            allowed_role_ids=self.allowed_role_ids,
+            is_private=self.is_private,
         )
+
+
+class RoomRenameModal(discord.ui.Modal, title="部屋名を変更"):
+    """作成済みの一時部屋のチャンネル名を変更するモーダル。"""
+
+    def __init__(self, channel: discord.VoiceChannel | discord.TextChannel) -> None:
+        super().__init__()
+        self.channel = channel
+        self.new_name_input = discord.ui.TextInput(
+            label="新しい部屋名",
+            default=channel.name[:90],
+            placeholder="新しい部屋名を入力してください",
+            required=True,
+            max_length=90,
+        )
+        self.add_item(self.new_name_input)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        clean_name = str(self.new_name_input.value).strip()[:90]
+        if not clean_name:
+            await interaction.response.send_message(
+                "⚠️ 部屋名を入力してください。", ephemeral=True
+            )
+            return
+        if clean_name == self.channel.name:
+            await interaction.response.send_message(
+                "ℹ️ 現在の部屋名と同じです。", ephemeral=True
+            )
+            return
+
+        await defer_safely(interaction, ephemeral=True)
+        try:
+            await self.channel.edit(
+                name=clean_name,
+                reason=f"一時部屋名変更 by {interaction.user}",
+            )
+        except discord.Forbidden:
+            await reply_ephemeral(
+                interaction,
+                "❌ チャンネル名を変更できませんでした。Botの「チャンネルの管理」権限を確認してください。",
+            )
+            return
+        except discord.HTTPException as e:
+            await reply_ephemeral(
+                interaction,
+                f"❌ チャンネル名の変更に失敗しました（Discordの仕様上、10分間に2回までの制限があります）: {e}",
+            )
+            return
+
+        # 案内パネルの見出しも更新を試みる
+        if interaction.message and interaction.message.embeds:
+            embed = interaction.message.embeds[0].copy()
+            old_title = embed.title or ""
+            prefix = "🔒 " if old_title.startswith("🔒") else ("💬 " if old_title.startswith("💬") else "🎙️ ")
+            embed.title = f"{prefix}{clean_name}"
+            try:
+                await interaction.message.edit(embed=embed)
+            except (discord.Forbidden, discord.HTTPException):
+                pass
+
+        await reply_ephemeral(
+            interaction, f"✅ 部屋名を **{clean_name}** に変更しました。"
+        )
+
+
+class RoomRenameButton(
+    discord.ui.DynamicItem[discord.ui.Button],
+    template=r"room_panel:rename:(?P<channel_id>[0-9]+)",
+):
+    """Bot再起動後も動作する一時部屋名変更ボタン。"""
+
+    def __init__(self, channel_id: int) -> None:
+        self.channel_id = channel_id
+        super().__init__(
+            discord.ui.Button(
+                label="部屋名を変更",
+                emoji="✏️",
+                style=discord.ButtonStyle.primary,
+                custom_id=f"room_panel:rename:{channel_id}",
+            )
+        )
+
+    @classmethod
+    async def from_custom_id(
+        cls,
+        interaction: discord.Interaction,
+        item: discord.ui.Button,
+        match: re.Match[str],
+        /,
+    ) -> "RoomRenameButton":
+        return cls(channel_id=int(match["channel_id"]))
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        if interaction.guild is None or not isinstance(interaction.user, discord.Member):
+            await interaction.response.send_message(
+                "サーバー内でのみ使用できます。", ephemeral=True
+            )
+            return
+
+        room_info = get_temp_room(interaction.guild.id, self.channel_id)
+        is_admin = interaction.user.guild_permissions.manage_channels
+        is_owner = room_info is not None and room_info.get("owner_id") == interaction.user.id
+        if not (is_owner or is_admin):
+            await interaction.response.send_message(
+                "❌ 部屋名を変更できるのは、部屋の作成者またはチャンネル管理権限を持つメンバーのみです。",
+                ephemeral=True,
+            )
+            return
+
+        channel = interaction.guild.get_channel(self.channel_id)
+        if not isinstance(channel, (discord.VoiceChannel, discord.TextChannel)):
+            await interaction.response.send_message(
+                "⚠️ 対象の部屋が見つかりませんでした。", ephemeral=True
+            )
+            return
+
+        await interaction.response.send_modal(RoomRenameModal(channel))
 
 
 class RoomDeleteButton(
@@ -678,6 +837,78 @@ class RoomsCog(commands.Cog):
         )
 
     @app_commands.command(
+        name="room_rename",
+        description="作成した一時部屋の名前を変更します",
+    )
+    @app_commands.describe(
+        name="新しい部屋名",
+        channel="変更する一時部屋（省略時はこのコマンドを実行したチャンネル）",
+    )
+    @app_commands.guild_only()
+    async def room_rename(
+        self,
+        interaction: discord.Interaction,
+        name: str,
+        channel: discord.TextChannel | discord.VoiceChannel | None = None,
+    ) -> None:
+        assert interaction.guild is not None
+        assert isinstance(interaction.user, discord.Member)
+
+        target = channel or interaction.channel
+        if not isinstance(target, (discord.TextChannel, discord.VoiceChannel)):
+            await interaction.response.send_message(
+                "⚠️ 名前を変更できるチャンネルを指定してください。", ephemeral=True
+            )
+            return
+
+        room_info = get_temp_room(interaction.guild.id, target.id)
+        if room_info is None:
+            await interaction.response.send_message(
+                "⚠️ このチャンネルはBotで作成された一時部屋ではありません。",
+                ephemeral=True,
+            )
+            return
+
+        is_admin = interaction.user.guild_permissions.manage_channels
+        is_owner = room_info.get("owner_id") == interaction.user.id
+        if not (is_owner or is_admin):
+            await interaction.response.send_message(
+                "❌ 部屋名を変更できるのは、作成者またはチャンネル管理権限を持つメンバーのみです。",
+                ephemeral=True,
+            )
+            return
+
+        clean_name = name.strip()[:90]
+        if not clean_name:
+            await interaction.response.send_message(
+                "⚠️ 部屋名を入力してください。", ephemeral=True
+            )
+            return
+
+        await defer_safely(interaction, ephemeral=True)
+        try:
+            await target.edit(
+                name=clean_name,
+                reason=f"一時部屋名変更 by {interaction.user}",
+            )
+        except discord.Forbidden:
+            await reply_ephemeral(
+                interaction,
+                "❌ チャンネル名を変更できませんでした。Botの権限を確認してください。",
+            )
+            return
+        except discord.HTTPException as e:
+            await reply_ephemeral(
+                interaction,
+                f"❌ チャンネル名の変更に失敗しました（10分間に2回までの制限があります）: {e}",
+            )
+            return
+
+        await reply_ephemeral(
+            interaction, f"✅ 部屋名を **{clean_name}** に変更しました。"
+        )
+
+    @app_commands.command(
         name="room_delete",
         description="作成した一時部屋を削除します",
     )
@@ -734,5 +965,6 @@ async def setup(bot: commands.Bot) -> None:
     bot.add_dynamic_items(RoomPresetButton)
     bot.add_dynamic_items(RoomInviteButton)
     bot.add_dynamic_items(RoomRevokeButton)
+    bot.add_dynamic_items(RoomRenameButton)
     bot.add_dynamic_items(RoomDeleteButton)
     await bot.add_cog(RoomsCog(bot))
