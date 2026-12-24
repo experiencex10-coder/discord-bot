@@ -35,6 +35,12 @@ BGM_TRACKS: dict[str, dict[str, str]] = {
         "file": "celestial_breeze.mp3",
         "desc": "穏やかで心落ち着く癒やしのファンタジーBGM",
     },
+    "restart_theme": {
+        "name": "僕とキミのりすたーと。",
+        "emoji": "🎤",
+        "file": "restart_theme.mp3",
+        "desc": "星空の下で新しいストーリーを紡ぐサーバー公式ボーカルテーマ曲",
+    },
 }
 
 
@@ -117,7 +123,7 @@ class BgmControlView(discord.ui.View):
 class BgmCog(
     commands.GroupCog,
     group_name="bgm",
-    group_description="サーバーBGM（3曲切替）のVCループ再生・音量調整・停止",
+    group_description="サーバーBGM（4曲切替）のVCループ再生・音量調整・停止",
 ):
     def __init__(self, bot: commands.Bot) -> None:
         super().__init__()
@@ -335,12 +341,13 @@ class BgmCog(
             if vc.is_connected():
                 await vc.disconnect(force=False)
 
-    @app_commands.command(name="play", description="VCでサーバーBGMをループ再生します（3曲から選択可）")
+    @app_commands.command(name="play", description="VCでサーバーBGMをループ再生します（4曲から選択可）")
     @app_commands.choices(
         track=[
             app_commands.Choice(name="🎻 Moonlit Waltz（月夜のワルツ）", value="main"),
             app_commands.Choice(name="🌟 星夜のセレナーデ（BGM 2）", value="starlight"),
             app_commands.Choice(name="✨ 天空のそよ風（BGM 3）", value="celestial"),
+            app_commands.Choice(name="🎤 僕とキミのりすたーと。", value="restart_theme"),
         ]
     )
     @app_commands.describe(
@@ -391,7 +398,7 @@ class BgmCog(
             title="🎵 サーバーBGM コントロールパネル",
             description=(
                 "VCに参加した状態で下のメニューから曲を選ぶだけで、やさしい音量でループ再生します！\n\n"
-                f"**🎼 収録BGM（3曲）**\n{track_lines}\n\n"
+                f"**🎼 収録BGM（4曲）**\n{track_lines}\n\n"
                 "• 音量調整・一時停止・停止もボタンから操作できます。\n"
                 "• VCから全員が退出すると自動で停止・退出します。"
             ),
