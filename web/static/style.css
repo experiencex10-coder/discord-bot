@@ -384,7 +384,57 @@ main { max-width: 1080px; margin: 0 auto; padding: 16px 16px calc(var(--dock-spa
   margin-top: 8px;
 }
 
+.bgm-bar {
+  position: fixed;
+  right: 16px;
+  bottom: 84px;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  background: rgba(10, 20, 44, 0.84);
+  border: 1px solid rgba(255, 224, 152, 0.38);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.bgm-toggle {
+  border: 1px solid rgba(255, 224, 152, 0.45);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ink);
+  border-radius: 999px;
+  padding: 5px 11px;
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.bgm-toggle.active {
+  background: rgba(240, 198, 116, 0.24);
+  border-color: rgba(255, 224, 152, 0.85);
+}
+.bgm-select {
+  width: auto;
+  max-width: 150px;
+  padding: 4px 8px;
+  font-size: 12px;
+  border-radius: 999px;
+}
+.bgm-vol {
+  width: 68px;
+  accent-color: #f3d285;
+  cursor: pointer;
+}
+
 @media (max-width: 720px) {
+  .bgm-bar {
+    right: 10px;
+    left: 10px;
+    bottom: 74px;
+    justify-content: space-between;
+  }
+  .bgm-vol { width: 56px; }
   .brand h1 { font-size: 22px; }
   .brand-kicker { letter-spacing: 0.08em; }
   .stats { grid-template-columns: repeat(3, 1fr); }

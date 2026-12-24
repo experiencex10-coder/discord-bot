@@ -700,5 +700,93 @@ async function load() {
   render();
 }
 
+function initSiteBgm() {
+  const audio = document.getElementById("siteBgm");
+  const toggleBtn = document.getElementById("bgmToggle");
+  const trackSel = document.getElementById("bgmTrack");
+  const volSlider = document.getElementById("bgmVol");
+  if (!audio || !toggleBtn || !trackSel || !volSlider) return;
+
+  const savedTrack = localStorage.getItem("myroom_bgm_track") || "server_bgm.mp3";
+  const savedVol = Number(localStorage.getItem("myroom_bgm_vol") ?? "35");
+  const mutedPref = localStorage.getItem("myroom_bgm_muted") === "1";
+
+  if ([...trackSel.options].some((o) => o.value === savedTrack)) {
+    trackSel.value = savedTrack;
+  }
+  audio.src = `/bgm/${trackSel.value}`;
+  const clampedVol = Number.isFinite(savedVol) ? Math.max(0, Math.min(100, savedVol)) : 35;
+  volSlider.value = String(clampedVol);
+  audio.volume = clampedVol / 100;
+
+  let userMuted = mutedPref;
+
+  function syncUi() {
+    const playing = !audio.paused && !userMuted && audio.volume > 0;
+    toggleBtn.textContent = playing ? "🔊 BGM ON" : "🔇 BGM OFF";
+    toggleBtn.classList.toggle("active", playing);
+  }
+
+  async function tryPlay() {
+    if (userMuted) {
+      syncUi();
+      return;
+    }
+    try {
+      await audio.play();
+    } catch (_err) {
+      // ブラウザの自動再生制限時は初回タップ/クリックで自動開始
+    }
+    syncUi();
+  }
+
+  toggleBtn.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    if (audio.paused || userMuted) {
+      userMuted = false;
+      localStorage.setItem("myroom_bgm_muted", "0");
+      if (audio.volume === 0) {
+        audio.volume = 0.35;
+        volSlider.value = "35";
+        localStorage.setItem("myroom_bgm_vol", "35");
+      }
+      await tryPlay();
+    } else {
+      userMuted = true;
+      localStorage.setItem("myroom_bgm_muted", "1");
+      audio.pause();
+      syncUi();
+    }
+  });
+
+  trackSel.addEventListener("change", async () => {
+    localStorage.setItem("myroom_bgm_track", trackSel.value);
+    audio.src = `/bgm/${trackSel.value}`;
+    if (!userMuted) {
+      await tryPlay();
+    }
+  });
+
+  volSlider.addEventListener("input", () => {
+    const v = Math.max(0, Math.min(100, Number(volSlider.value)));
+    audio.volume = v / 100;
+    localStorage.setItem("myroom_bgm_vol", String(v));
+    syncUi();
+  });
+
+  const unlockOnce = async () => {
+    if (!userMuted && audio.paused) {
+      await tryPlay();
+    }
+    window.removeEventListener("pointerdown", unlockOnce);
+    window.removeEventListener("keydown", unlockOnce);
+  };
+  window.addEventListener("pointerdown", unlockOnce, { passive: true });
+  window.addEventListener("keydown", unlockOnce, { passive: true });
+
+  tryPlay();
+}
+
 window.addEventListener("resize", syncDockSpace);
+initSiteBgm();
 load();

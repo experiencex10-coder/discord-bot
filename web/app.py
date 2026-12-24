@@ -196,6 +196,10 @@ def create_app() -> Flask:
     def pet_file(filename: str):
         return send_from_directory(PET_DIR, filename)
 
+    @app.get("/bgm/<path:filename>")
+    def bgm_file(filename: str):
+        return send_from_directory(ROOT / "assets" / "bgm", filename)
+
     @app.get("/pet-look/<user_id>.png")
     @login_required
     def pet_look(user_id: str):

@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;700&family=Zen+Maru+Gothic:wght@400;500;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/style.css?v=8" />
+  <link rel="stylesheet" href="/static/style.css?v=9" />
 </head>
 <body>
   <div class="night" aria-hidden="true">
@@ -37,8 +37,19 @@
   </section>
 
   <main id="app"></main>
+  <div class="bgm-bar" id="bgmBar" aria-label="サイトBGMコントロール">
+    <button class="bgm-toggle" id="bgmToggle" type="button" title="BGM ON/OFF">🔇 BGM OFF</button>
+    <select class="bgm-select" id="bgmTrack" aria-label="BGMを選択">
+      <option value="server_bgm.mp3">🎻 Moonlit Waltz</option>
+      <option value="xmas_musicbox.mp3">🎄 聖夜のオルゴール</option>
+      <option value="lofi_night.mp3">🌙 夜更かしLo-Fi</option>
+      <option value="starry_cafe.mp3">☕ 星空カフェ</option>
+    </select>
+    <input class="bgm-vol" id="bgmVol" type="range" min="0" max="100" value="35" aria-label="BGM音量" />
+  </div>
+  <audio id="siteBgm" src="/bgm/server_bgm.mp3" loop preload="auto"></audio>
   <nav class="dock" id="dock" hidden></nav>
   <div class="toast" id="toast" hidden></div>
-  <script src="/static/app.js?v=9"></script>
+  <script src="/static/app.js?v=10"></script>
 </body>
 </html>
