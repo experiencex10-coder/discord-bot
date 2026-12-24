@@ -57,12 +57,17 @@ def _resolve_ffmpeg() -> str | None:
         return None
 
 
-def _has_voice_support() -> bool:
+def _has_voice_support() -> tuple[bool, str]:
+    missing: list[str] = []
     try:
         import nacl  # noqa: F401
-        return True
     except ImportError:
-        return False
+        missing.append("PyNaCl")
+    try:
+        import davey  # noqa: F401
+    except ImportError:
+        missing.append("davey")
+    return (len(missing) == 0), ", ".join(missing)
 
 
 class BgmControlView(discord.ui.View):
@@ -187,9 +192,10 @@ class BgmCog(
             )
             return
 
-        if not _has_voice_support():
+        voice_ok, missing_libs = _has_voice_support()
+        if not voice_ok:
             await interaction.response.send_message(
-                "❌ VC再生に必要な `PyNaCl` がサーバー環境に未インストールです。\n"
+                f"❌ VC再生に必要なライブラリ（`{missing_libs}`）がサーバー環境に未インストールです。\n"
                 "サーバー側で `pip install -r requirements.txt` を実行して Bot を再起動してください。",
                 ephemeral=True,
             )
