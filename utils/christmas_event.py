@@ -76,7 +76,56 @@ CREATE TABLE IF NOT EXISTS xmas_raid_dmg (
     hits INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (raid_id, user_id)
 );
+CREATE TABLE IF NOT EXISTS xmas_trees (
+    guild_id INTEGER PRIMARY KEY,
+    ornaments INTEGER NOT NULL DEFAULT 0,
+    snow_power INTEGER NOT NULL DEFAULT 1,
+    last_log TEXT NOT NULL DEFAULT 'みんなでオーナメントを飾ってツリーを育てよう！'
+);
+CREATE TABLE IF NOT EXISTS xmas_tree_users (
+    guild_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    ornaments INTEGER NOT NULL DEFAULT 0,
+    claimed_gift INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (guild_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS xmas_snow_channels (
+    guild_id INTEGER NOT NULL,
+    channel_id INTEGER NOT NULL,
+    original_name TEXT NOT NULL,
+    PRIMARY KEY (guild_id, channel_id)
+);
 """
+
+
+@dataclass(frozen=True)
+class TreeState:
+    guild_id: int
+    ornaments: int
+    snow_power: int
+    last_log: str
+
+    @property
+    def level(self) -> int:
+        if self.ornaments >= 50:
+            return 5
+        if self.ornaments >= 30:
+            return 4
+        if self.ornaments >= 15:
+            return 3
+        if self.ornaments >= 5:
+            return 2
+        return 1
+
+    @property
+    def stage_name(self) -> str:
+        return {
+            1: "ささやかなモミの木",
+            2: "きらめく街のツリー",
+            3: "聖夜のイルミネーションツリー",
+            4: "星空のグランツリー",
+            5: "伝説のホーリー・クリスマスツリー",
+        }[self.level]
 
 
 @dataclass(frozen=True)
@@ -198,6 +247,86 @@ class ChristmasEventStore:
                 (raid_id, limit),
             ).fetchall()
         return [(int(u), str(n), int(d), int(h)) for u, n, d, h in rows]
+
+    # --- サーバークリスマスツリー＆雪演出 ---
+    def get_tree(self, guild_id: int) -> TreeState:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT ornaments, snow_power, last_log FROM xmas_trees WHERE guild_id = ?",
+                (guild_id,),
+            ).fetchone()
+            if row is None:
+                default_log = "みんなでオーナメントを飾ってツリーを育てよう！"
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO xmas_trees (guild_id, ornaments, snow_power, last_log) VALUES (?, 0, 1, ?)",
+                    (guild_id, default_log),
+                )
+                self._conn.commit()
+                return TreeState(guild_id, 0, 1, default_log)
+        return TreeState(guild_id, int(row[0]), int(row[1]), str(row[2]))
+
+    def decorate_tree(self, guild_id: int, user_id: int, user_name: str, *, snow_only: bool = False) -> TreeState:
+        self.get_tree(guild_id)
+        with self._lock:
+            if snow_only:
+                log = f"{user_name[:16]} がサーバーに聖夜の雪を降らせた！"
+                self._conn.execute(
+                    "UPDATE xmas_trees SET snow_power = MIN(10, snow_power + 1), last_log = ? WHERE guild_id = ?",
+                    (log, guild_id),
+                )
+            else:
+                log = f"{user_name[:16]} がツリーにオーナメントを飾った！"
+                self._conn.execute(
+                    "UPDATE xmas_trees SET ornaments = ornaments + 1, last_log = ? WHERE guild_id = ?",
+                    (log, guild_id),
+                )
+                self._conn.execute(
+                    """
+                    INSERT INTO xmas_tree_users (guild_id, user_id, ornaments, claimed_gift)
+                    VALUES (?, ?, 1, 0)
+                    ON CONFLICT(guild_id, user_id) DO UPDATE SET ornaments = xmas_tree_users.ornaments + 1
+                    """,
+                    (guild_id, user_id),
+                )
+            self._conn.commit()
+        return self.get_tree(guild_id)
+
+    def claim_tree_gift(self, guild_id: int, user_id: int) -> bool:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT claimed_gift FROM xmas_tree_users WHERE guild_id = ? AND user_id = ?",
+                (guild_id, user_id),
+            ).fetchone()
+            if row is not None and int(row[0]) > 0:
+                return False
+            self._conn.execute(
+                """
+                INSERT INTO xmas_tree_users (guild_id, user_id, ornaments, claimed_gift)
+                VALUES (?, ?, 0, 1)
+                ON CONFLICT(guild_id, user_id) DO UPDATE SET claimed_gift = 1
+                """,
+                (guild_id, user_id),
+            )
+            self._conn.commit()
+        return True
+
+    def save_snow_channel(self, guild_id: int, channel_id: int, original_name: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR IGNORE INTO xmas_snow_channels (guild_id, channel_id, original_name) VALUES (?, ?, ?)",
+                (guild_id, channel_id, original_name),
+            )
+            self._conn.commit()
+
+    def pop_snow_channels(self, guild_id: int) -> list[tuple[int, str]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT channel_id, original_name FROM xmas_snow_channels WHERE guild_id = ?",
+                (guild_id,),
+            ).fetchall()
+            self._conn.execute("DELETE FROM xmas_snow_channels WHERE guild_id = ?", (guild_id,))
+            self._conn.commit()
+        return [(int(cid), str(name)) for cid, name in rows]
 
 
 def _font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -322,4 +451,173 @@ def render_xmas_raid_scene(raid: RaidState, ranking: list[tuple[int, str, int, i
 
     out = io.BytesIO()
     img.convert("RGB").save(out, format="PNG", compress_level=1)
+    return out.getvalue()
+
+
+def render_xmas_tree_gif(tree: TreeState) -> bytes:
+    """雪が降り電飾がきらめくサーバークリスマスツリーのアニメーションGIF（640x460）を生成する。"""
+    W, H = 640, 460
+    frames: list[Image.Image] = []
+    lv = tree.level
+
+    # 固定の雪粒シード（フレームごとに下に移動＆左右にゆらぐ）
+    flake_count = min(140, 42 + tree.snow_power * 11)
+    rng = random.Random(20261224 + tree.guild_id % 997)
+    flakes = [
+        (rng.randint(0, W - 4), rng.randint(0, H - 4), rng.choice((2, 3, 4)), rng.randint(18, 38), rng.randint(-6, 6))
+        for _ in range(flake_count)
+    ]
+
+    # ツリー上のオーナメント候補座標
+    orn_spots = [
+        (320, 165), (295, 195), (345, 195), (275, 232), (320, 226), (365, 232),
+        (258, 268), (298, 265), (342, 265), (382, 268), (242, 304), (282, 302),
+        (320, 298), (358, 302), (398, 304), (268, 206), (372, 206), (250, 286),
+        (390, 286), (320, 184),
+    ]
+    orn_colors = [
+        (242, 54, 72), (255, 214, 72), (82, 216, 255), (255, 118, 198), (120, 246, 152),
+    ]
+    visible_orns = min(len(orn_spots), max(2, tree.ornaments + 2))
+
+    for fidx in range(8):
+        img = Image.new("RGBA", (W, H), (12, 18, 44, 255))
+        d = ImageDraw.Draw(img)
+
+        # 夜空グラデーション
+        for y in range(340):
+            t = y / 340
+            c = (int(10 + 18 * t), int(16 + 34 * t), int(46 + 58 * t), 255)
+            d.line((0, y, W, y), fill=c)
+
+        # 半透明オーロラ（Lv3以上で輝く）
+        if lv >= 3:
+            ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            od = ImageDraw.Draw(ov)
+            shift = (fidx - 4) * 6
+            od.ellipse((80 + shift, 24, 560 + shift, 145), fill=(68, 224, 196, 42))
+            od.ellipse((150 - shift, 44, 490 - shift, 160), fill=(186, 118, 255, 36))
+            img.alpha_composite(ov)
+            d = ImageDraw.Draw(img)
+
+        # 満月
+        d.ellipse((520, 62, 578, 120), fill=(255, 248, 204, 255))
+
+        # 雪原の丘
+        d.ellipse((-80, 310, 420, 450), fill=(214, 232, 252, 255))
+        d.ellipse((240, 305, 740, 450), fill=(228, 242, 255, 255))
+        d.rectangle((0, 355, W, H), fill=(228, 242, 255, 255))
+
+        # ツリーの幹
+        d.rectangle((302, 310, 338, 356), fill=(108, 64, 34, 255), outline=(64, 36, 18, 255), width=2)
+
+        # クリスマスツリー本体（4段）
+        tiers = (
+            (112, 322, 248),
+            (92, 274, 204),
+            (72, 228, 162),
+            (50, 184, 122),
+        )
+        for idx, (tw, y_bot, y_top) in enumerate(tiers):
+            green = (22, 108 + idx * 14, 58 + idx * 6, 255)
+            d.polygon([(320, y_top), (320 - tw, y_bot), (320 + tw, y_bot)], fill=green, outline=(14, 72, 38, 255))
+            # 枝先の積雪ハイライト
+            d.line([(320 - tw + 6, y_bot - 2), (320 + tw - 6, y_bot - 2)], fill=(224, 242, 255, 210), width=4)
+
+        # 頂上の星（点滅アニメーション）
+        star_r = 14 if fidx % 2 == 0 else 17
+        star_col = (255, 234, 96, 255) if fidx % 2 == 0 else (255, 252, 186, 255)
+        if lv >= 4:
+            ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            ImageDraw.Draw(ov).ellipse((320 - 30, 114 - 30, 320 + 30, 114 + 30), fill=(255, 232, 108, 72))
+            img.alpha_composite(ov)
+            d = ImageDraw.Draw(img)
+        d.polygon(
+            [(320, 114 - star_r), (320 + star_r // 2, 114), (320, 114 + star_r), (320 - star_r // 2, 114)],
+            fill=star_col,
+        )
+        d.polygon(
+            [(320 - star_r, 114), (320, 114 - star_r // 2), (320 + star_r, 114), (320, 114 + star_r // 2)],
+            fill=star_col,
+        )
+
+        # オーナメント＆点滅イルミネーション
+        for i in range(visible_orns):
+            ox, oy = orn_spots[i]
+            col = orn_colors[(i + (fidx // 2 if lv >= 3 else 0)) % len(orn_colors)]
+            r = 6 if (i + fidx) % 2 == 0 else 5
+            d.ellipse((ox - r, oy - r, ox + r, oy + r), fill=(*col, 255), outline=(255, 255, 255, 220))
+
+        # ツリー下のプレゼント箱（Lvに応じて増加）
+        gifts = [
+            (242, 332, 36, 28, (224, 48, 66), (255, 224, 88)),
+            (366, 330, 38, 30, (62, 166, 238), (255, 255, 255)),
+            (200, 338, 30, 24, (74, 198, 112), (242, 54, 72)),
+            (412, 336, 32, 26, (246, 178, 56), (224, 48, 66)),
+        ]
+        for gx, gy, gw, gh, box_c, rib_c in gifts[: min(4, lv)]:
+            d.rectangle((gx, gy, gx + gw, gy + gh), fill=(*box_c, 255), outline=(42, 26, 26, 255), width=2)
+            d.rectangle((gx + gw // 2 - 3, gy, gx + gw // 2 + 3, gy + gh), fill=(*rib_c, 255))
+            d.rectangle((gx, gy + gh // 2 - 3, gx + gw, gy + gh // 2 + 3), fill=(*rib_c, 255))
+
+        # 舞い降りる雪
+        for fx, fy, fsz, fspd, fdrift in flakes:
+            nx = (fx + fidx * fdrift) % W
+            ny = (fy + fidx * fspd) % 380
+            d.rectangle((nx, ny, nx + fsz, ny + fsz), fill=(246, 252, 255, 235))
+
+        # 上部HUDバー
+        d.rounded_rectangle((16, 12, W - 16, 54), radius=8, fill=(14, 20, 42, 226), outline=(248, 214, 126, 255), width=2)
+        d.text((32, 33), _clean_text(f"Lv.{lv} {tree.stage_name}"), font=_font(17), fill=(255, 244, 198, 255), anchor="lm")
+        d.text((W - 32, 33), f"オーナメント: {tree.ornaments}個 | 雪Lv.{tree.snow_power}", font=_font(15), fill=(178, 236, 255, 255), anchor="rm")
+
+        # 下部メッセージバー
+        d.rounded_rectangle((16, 396, W - 16, 446), radius=8, fill=(14, 20, 42, 232), outline=(176, 228, 255, 255), width=2)
+        d.text((32, 421), _clean_text(tree.last_log)[:40], font=_font(16), fill=(255, 255, 255, 255), anchor="lm")
+
+        frames.append(img.convert("RGB").convert("P", palette=Image.Palette.ADAPTIVE, colors=128))
+
+    out = io.BytesIO()
+    frames[0].save(
+        out,
+        format="GIF",
+        save_all=True,
+        append_images=frames[1:],
+        duration=150,
+        loop=0,
+        optimize=True,
+    )
+    return out.getvalue()
+
+
+def render_snowfall_banner_gif(guild_name: str) -> bytes:
+    """サーバー全体に雪が降る幻想的なアニメーションGIF（640x240）を生成する。"""
+    W, H = 640, 240
+    frames: list[Image.Image] = []
+    rng = random.Random(hash(guild_name) & 0xFFFF)
+    flakes = [
+        (rng.randint(0, W - 4), rng.randint(0, H - 4), rng.choice((2, 3, 4, 5)), rng.randint(16, 34), rng.randint(-8, 8))
+        for _ in range(110)
+    ]
+    clean_g = _clean_text(guild_name)[:20] or "サーバー"
+
+    for fidx in range(8):
+        img = Image.new("RGBA", (W, H), (14, 24, 58, 255))
+        d = ImageDraw.Draw(img)
+        for y in range(H):
+            t = y / H
+            c = (int(12 + 26 * t), int(22 + 44 * t), int(56 + 68 * t), 255)
+            d.line((0, y, W, y), fill=c)
+        d.rectangle((0, 198, W, H), fill=(228, 242, 255, 255))
+        for fx, fy, fsz, fspd, fdrift in flakes:
+            nx = (fx + fidx * fdrift) % W
+            ny = (fy + fidx * fspd) % H
+            d.rectangle((nx, ny, nx + fsz, ny + fsz), fill=(246, 252, 255, 240))
+        d.rounded_rectangle((46, 62, W - 46, 168), radius=12, fill=(12, 18, 42, 208), outline=(182, 232, 255, 255), width=2)
+        d.text((W // 2, 98), f"{clean_g} に聖夜の雪が降っています", font=_font(22), fill=(255, 246, 206, 255), anchor="mm")
+        d.text((W // 2, 136), "Merry Christmas!  /xmas tree でツリーを飾ろう", font=_font(16), fill=(182, 238, 255, 255), anchor="mm")
+        frames.append(img.convert("RGB").convert("P", palette=Image.Palette.ADAPTIVE, colors=128))
+
+    out = io.BytesIO()
+    frames[0].save(out, format="GIF", save_all=True, append_images=frames[1:], duration=140, loop=0, optimize=True)
     return out.getvalue()

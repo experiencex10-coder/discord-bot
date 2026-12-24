@@ -17,8 +17,11 @@ from utils.christmas_event import (
     GACHA_COST,
     ChristmasEventStore,
     RaidState,
+    TreeState,
     XmasDrop,
+    render_snowfall_banner_gif,
     render_xmas_raid_scene,
+    render_xmas_tree_gif,
     roll_xmas_present,
 )
 from utils.minecraft import MC_MATERIALS, MinecraftStore
@@ -33,6 +36,30 @@ RAID_COOLDOWN_SEC = 10.0
 
 def _raid_filename(raid: RaidState) -> str:
     return f"xmas_raid_{raid.raid_id}_{raid.boss_hp}_{int(time.time() * 1000) % 100000}.png"
+
+
+def _tree_filename(tree: TreeState) -> str:
+    return f"xmas_tree_lv{tree.level}_{tree.ornaments}_{tree.snow_power}_{int(time.time() * 1000) % 100000}.gif"
+
+
+class XmasTreeView(discord.ui.View):
+    """サーバーみんなで育てる動く雪降りクリスマスツリーの操作ボタン。"""
+
+    def __init__(self, cog: ChristmasEventCog) -> None:
+        super().__init__(timeout=None)
+        self.cog = cog
+
+    @discord.ui.button(label="オーナメントを飾る", style=discord.ButtonStyle.success, emoji="🎄", custom_id="xmas:tree:decorate")
+    async def decorate_btn(self, interaction: discord.Interaction, _btn: discord.ui.Button) -> None:
+        await self.cog.handle_tree_action(interaction, snow_only=False)
+
+    @discord.ui.button(label="雪を降らせる", style=discord.ButtonStyle.primary, emoji="❄️", custom_id="xmas:tree:snow")
+    async def snow_btn(self, interaction: discord.Interaction, _btn: discord.ui.Button) -> None:
+        await self.cog.handle_tree_action(interaction, snow_only=True)
+
+    @discord.ui.button(label="ツリー下のプレゼント", style=discord.ButtonStyle.danger, emoji="🎁", custom_id="xmas:tree:gift")
+    async def gift_btn(self, interaction: discord.Interaction, _btn: discord.ui.Button) -> None:
+        await self.cog.handle_tree_gift(interaction)
 
 
 class XmasGiftView(discord.ui.View):
@@ -148,6 +175,7 @@ class ChristmasEventCog(
         self._fallback_pet: PetStore | None = None
         self._fallback_mc: MinecraftStore | None = None
         self._raid_cd: dict[tuple[int, int], float] = {}
+        self._tree_cd: dict[tuple[int, int], float] = {}
 
     def _room_store(self) -> RoomStore:
         cog = self.bot.get_cog("MyRoomCog")
@@ -382,6 +410,165 @@ class ChristmasEventCog(
             view=XmasRaidView(self, raid_state.raid_id, defeated=raid_state.defeated),
         )
 
+    async def _render_tree_payload(self, tree: TreeState) -> tuple[discord.Embed, discord.File]:
+        gif_bytes = await asyncio.to_thread(render_xmas_tree_gif, tree)
+        fname = _tree_filename(tree)
+        file = discord.File(io.BytesIO(gif_bytes), filename=fname)
+        next_req = {1: 5, 2: 15, 3: 30, 4: 50, 5: None}[tree.level]
+        prog = f"次の進化まであと **{max(0, next_req - tree.ornaments)}個**" if next_req else "👑 **最大レベル達成！**"
+        embed = discord.Embed(
+            title=f"🎄 サーバークリスマスツリー — Lv.{tree.level} {tree.stage_name}",
+            description=(
+                f"{tree.last_log}\n\n"
+                f"✨ オーナメント: **{tree.ornaments}個**（{prog}）\n"
+                f"❄️ 雪の強さ: **Lv.{tree.snow_power} / 10**\n"
+                "🎁 ツリーが **Lv.3以上** になると、下のボタンから全員プレゼントを受け取れます！"
+            ),
+            color=0x2ECC71 if tree.level < 5 else 0xFFD700,
+        )
+        embed.set_image(url=f"attachment://{fname}")
+        embed.set_footer(text="ボタンを押すと雪が舞うツリーがリアルタイムに進化します！")
+        return embed, file
+
+    async def handle_tree_action(self, interaction: discord.Interaction, *, snow_only: bool) -> None:
+        if interaction.guild is None:
+            return
+        gid, uid = interaction.guild.id, interaction.user.id
+        now = time.monotonic()
+        left = 15.0 - (now - self._tree_cd.get((gid, uid), 0.0))
+        if left > 0:
+            await interaction.response.send_message(f"🎄 あと **{left:.1f}秒** 待ってからもう一度押してください！", ephemeral=True)
+            return
+        self._tree_cd[(gid, uid)] = now
+        await interaction.response.defer()
+
+        tree = self.store.decorate_tree(gid, uid, interaction.user.display_name, snow_only=snow_only)
+        coin_gain = 10 if snow_only else 20
+        self._room_store().add_coins(gid, uid, coin_gain)
+        if not snow_only and self._pet_store().get(gid, uid) is not None:
+            self._pet_store().apply_adventure_result(gid, uid, xp_gain=1, food_gain=0)
+
+        embed, file = await self._render_tree_payload(tree)
+        await interaction.edit_original_response(embed=embed, attachments=[file], view=XmasTreeView(self))
+
+    async def handle_tree_gift(self, interaction: discord.Interaction) -> None:
+        if interaction.guild is None:
+            return
+        gid, uid = interaction.guild.id, interaction.user.id
+        tree = self.store.get_tree(gid)
+        if tree.level < 3:
+            await interaction.response.send_message(
+                f"🎁 ツリー下のプレゼントは **Lv.3（オーナメント15個）** で解放されます！（現在 {tree.ornaments}/15個）",
+                ephemeral=True,
+            )
+            return
+        if not self.store.claim_tree_gift(gid, uid):
+            await interaction.response.send_message("🎁 ツリー下の特別プレゼントはすでに受取済みです！メリークリスマス！🎄", ephemeral=True)
+            return
+        bal = self._room_store().add_coins(gid, uid, 300)
+        self._mc_store().add_material(gid, uid, "diamond", 2)
+        pstore = self._pet_store()
+        if pstore.get(gid, uid) is not None:
+            pstore.apply_adventure_result(gid, uid, xp_gain=5, food_gain=3)
+        await interaction.response.send_message(
+            f"🎁 **クリスマスツリーからの特別プレゼントを受け取りました！**\n"
+            f"🪙 マイルームコイン **+300**（所持 {bal}） / 💎 マイクラダイヤ **×2** / 🐾 ペット成長 **+5**＆エサ **+3**！",
+            ephemeral=True,
+        )
+
+    @app_commands.command(name="tree", description="雪が舞い降りるサーバークリスマスツリーを設置します（みんなで飾って進化！）")
+    @app_commands.guild_only()
+    async def tree(self, interaction: discord.Interaction) -> None:
+        if interaction.guild is None:
+            return
+        await interaction.response.defer()
+        t = self.store.get_tree(interaction.guild.id)
+        embed, file = await self._render_tree_payload(t)
+        await interaction.followup.send(embed=embed, file=file, view=XmasTreeView(self))
+
+    @app_commands.command(name="snow", description="サーバー全体に雪を降らせます（雪景色GIF／全チャンネル名に❄️付与＆元に戻す）")
+    @app_commands.choices(
+        mode=[
+            app_commands.Choice(name="❄️ 雪景色GIFを降らせる（誰でもOK）", value="scene"),
+            app_commands.Choice(name="🌨️ サーバー全体スノーモード ON（管理者：全チャンネル名に❄️付与＋雪GIF）", value="on"),
+            app_commands.Choice(name="☀️ サーバー全体スノーモード OFF（管理者：元のチャンネル名に復元）", value="off"),
+        ]
+    )
+    @app_commands.guild_only()
+    async def snow(self, interaction: discord.Interaction, mode: app_commands.Choice[str]) -> None:
+        if interaction.guild is None or not isinstance(interaction.user, discord.Member):
+            return
+        guild = interaction.guild
+
+        if mode.value == "scene":
+            await interaction.response.defer()
+            gif_bytes = await asyncio.to_thread(render_snowfall_banner_gif, guild.name)
+            file = discord.File(io.BytesIO(gif_bytes), filename=f"xmas_snow_{int(time.time() * 1000) % 100000}.gif")
+            embed = discord.Embed(
+                title=f"❄️ {guild.name} に聖夜の雪が舞い降りました…",
+                description="白い雪がサーバー中を優しく包み込んでいます。メリークリスマス！🎄✨",
+                color=0xAED6F1,
+            )
+            embed.set_image(url=f"attachment://{file.filename}")
+            await interaction.followup.send(embed=embed, file=file)
+            return
+
+        if not interaction.user.guild_permissions.manage_channels:
+            await interaction.response.send_message("❌ サーバー全体スノーモードの切替は「チャンネルの管理」権限が必要です。", ephemeral=True)
+            return
+
+        await interaction.response.defer()
+        if mode.value == "on":
+            changed = 0
+            for ch in guild.channels:
+                if isinstance(ch, (discord.TextChannel, discord.VoiceChannel, discord.CategoryChannel)):
+                    if ch.name.startswith("❄️"):
+                        continue
+                    self.store.save_snow_channel(guild.id, ch.id, ch.name)
+                    try:
+                        await ch.edit(name=f"❄️{ch.name}"[:100], reason="クリスマス雪演出 ON")
+                        changed += 1
+                        await asyncio.sleep(0.35)
+                    except (discord.Forbidden, discord.HTTPException):
+                        pass
+            try:
+                await self.bot.change_presence(activity=discord.Game(name="❄️ 聖夜の雪が降っています | /xmas tree"))
+            except Exception:
+                pass
+            gif_bytes = await asyncio.to_thread(render_snowfall_banner_gif, guild.name)
+            file = discord.File(io.BytesIO(gif_bytes), filename=f"xmas_snow_on_{int(time.time() * 1000) % 100000}.gif")
+            embed = discord.Embed(
+                title="🌨️ サーバー全体スノーモード ON！",
+                description=(
+                    f"**{changed} 個のチャンネル** に ❄️ の雪を降らせました！\n"
+                    "クリスマスが終わったら `/xmas snow mode:OFF` で元のチャンネル名に一括復元できます。"
+                ),
+                color=0x85C1E9,
+            )
+            embed.set_image(url=f"attachment://{file.filename}")
+            await interaction.followup.send(embed=embed, file=file)
+        else:
+            saved = self.store.pop_snow_channels(guild.id)
+            restored = 0
+            for cid, orig_name in saved:
+                ch = guild.get_channel(cid)
+                if ch is not None and ch.name != orig_name:
+                    try:
+                        await ch.edit(name=orig_name, reason="クリスマス雪演出 OFF（元の名前に復元）")
+                        restored += 1
+                        await asyncio.sleep(0.35)
+                    except (discord.Forbidden, discord.HTTPException):
+                        pass
+            try:
+                await self.bot.change_presence(activity=discord.Game(name="サーバー管理 | /room_panel"))
+            except Exception:
+                pass
+            await interaction.followup.send(
+                f"☀️ サーバー全体スノーモードを OFF にし、**{restored} 個のチャンネル名** を元に戻しました！"
+            )
+
 
 async def setup(bot: commands.Bot) -> None:
-    await bot.add_cog(ChristmasEventCog(bot))
+    cog = ChristmasEventCog(bot)
+    bot.add_view(XmasTreeView(cog))
+    await bot.add_cog(cog)
