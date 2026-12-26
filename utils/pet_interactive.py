@@ -545,6 +545,36 @@ CRAFT_RECIPES: dict[str, dict[str, object]] = {
         "result_qty": 1,
         "materials": {"star_shard": 5, "flame_stone": 2},
     },
+    "frost_brooch": {
+        "result_item": "frost_brooch",
+        "result_qty": 1,
+        "materials": {"ice_crystal": 4},
+    },
+    "ocean_trident": {
+        "result_item": "ocean_trident",
+        "result_qty": 1,
+        "materials": {"sea_pearl": 4, "ice_crystal": 2},
+    },
+    "sakura_kimono": {
+        "result_item": "sakura_kimono",
+        "result_qty": 1,
+        "materials": {"sakura_petal": 4, "sea_pearl": 2},
+    },
+    "thunder_blade": {
+        "result_item": "thunder_blade",
+        "result_qty": 1,
+        "materials": {"thunder_orb": 5, "sakura_petal": 2},
+    },
+    "chronos_cloak": {
+        "result_item": "chronos_cloak",
+        "result_qty": 1,
+        "materials": {"moon_sand": 5, "thunder_orb": 2},
+    },
+    "celestial_regalia": {
+        "result_item": "celestial_regalia",
+        "result_qty": 1,
+        "materials": {"celestial_core": 6, "moon_sand": 3},
+    },
 }
 
 
