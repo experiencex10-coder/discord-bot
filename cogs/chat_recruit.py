@@ -100,6 +100,198 @@ class RecruitModal(discord.ui.Modal, title="雑談募集"):
         await self.cog.send_recruit(interaction, self.panel_id, str(self.content.value))
 
 
+def _role_recruit_emoji(role_name: str) -> str:
+    if "ゲーム" in role_name or "game" in role_name.lower():
+        return "🎮"
+    if "カラオケ" in role_name or "歌" in role_name:
+        return "🎤"
+    if "映画" in role_name or "鑑賞" in role_name or "アニメ" in role_name:
+        return "🎬"
+    if "作業" in role_name or "勉強" in role_name:
+        return "💻"
+    return "📣"
+
+
+class RoleRecruitPostView(discord.ui.View):
+    """ロールメンション付き募集投稿の参加・募集終了ボタン。"""
+
+    def __init__(self, host_id: int, role_name: str) -> None:
+        super().__init__(timeout=6 * 3600)
+        self.host_id = host_id
+        self.role_name = role_name
+        self.participants: list[int] = []
+
+    def _update_embed(self, embed: discord.Embed, *, closed: bool = False) -> discord.Embed:
+        new_embed = embed.copy()
+        joined_text = (
+            " / ".join(f"<@{uid}>" for uid in self.participants)
+            if self.participants
+            else "まだ参加表明はありません"
+        )
+        # 既存の「参加者」フィールドを更新または追加
+        idx = next((i for i, f in enumerate(new_embed.fields) if f.name.startswith("👥 参加表明")), None)
+        field_name = f"👥 参加表明（{len(self.participants)}人）"
+        if idx is not None:
+            new_embed.set_field_at(idx, name=field_name, value=joined_text, inline=False)
+        else:
+            new_embed.add_field(name=field_name, value=joined_text, inline=False)
+        if closed:
+            new_embed.color = discord.Color.light_grey()
+            if not (new_embed.title or "").startswith("【終了】"):
+                new_embed.title = f"【終了】{new_embed.title or ''}"
+        return new_embed
+
+    @discord.ui.button(label="参加する / 取消", style=discord.ButtonStyle.success, emoji="✋")
+    async def join_btn(self, interaction: discord.Interaction, _btn: discord.ui.Button) -> None:
+        uid = interaction.user.id
+        if uid == self.host_id:
+            await interaction.response.send_message("あなたは募集主です！", ephemeral=True)
+            return
+        if uid in self.participants:
+            self.participants.remove(uid)
+        else:
+            self.participants.append(uid)
+        if interaction.message and interaction.message.embeds:
+            embed = self._update_embed(interaction.message.embeds[0])
+            await interaction.response.edit_message(embed=embed, view=self)
+        else:
+            await interaction.response.send_message("参加状況を更新しました。", ephemeral=True)
+
+    @discord.ui.button(label="募集終了", style=discord.ButtonStyle.danger, emoji="❌")
+    async def close_btn(self, interaction: discord.Interaction, _btn: discord.ui.Button) -> None:
+        is_admin = isinstance(interaction.user, discord.Member) and interaction.user.guild_permissions.manage_messages
+        if interaction.user.id != self.host_id and not is_admin:
+            await interaction.response.send_message("募集を終了できるのは募集主または運営のみです。", ephemeral=True)
+            return
+        for c in self.children:
+            if isinstance(c, discord.ui.Button):
+                c.disabled = True
+        if interaction.message and interaction.message.embeds:
+            embed = self._update_embed(interaction.message.embeds[0], closed=True)
+            await interaction.response.edit_message(embed=embed, view=self)
+        else:
+            await interaction.response.edit_message(view=self)
+
+
+class RoleRecruitModal(discord.ui.Modal):
+    """ゲーム・カラオケ等のロール向け募集入力モーダル。"""
+
+    def __init__(self, role: discord.Role, post_channel_id: int) -> None:
+        super().__init__(title=f"{role.name} 募集"[:45])
+        self.role = role
+        self.post_channel_id = post_channel_id
+        self.body = discord.ui.TextInput(
+            label="募集内容（ゲーム名・ジャンル・ひとこと等）",
+            style=discord.TextStyle.paragraph,
+            placeholder="例: ヴァロラント / Apex / ボカロ曲カラオケしませんか？",
+            max_length=200,
+            required=True,
+        )
+        self.detail = discord.ui.TextInput(
+            label="募集人数・時間（任意）",
+            placeholder="例: あと2人 / 今から1時間くらい",
+            max_length=60,
+            required=False,
+        )
+        self.add_item(self.body)
+        self.add_item(self.detail)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if interaction.guild is None or not isinstance(interaction.user, discord.Member):
+            await interaction.response.send_message("サーバー内でのみ使えます。", ephemeral=True)
+            return
+
+        target_ch = (
+            interaction.guild.get_channel(self.post_channel_id)
+            if self.post_channel_id
+            else interaction.channel
+        )
+        if not isinstance(target_ch, (discord.TextChannel, discord.Thread)):
+            await interaction.response.send_message("⚠️ 募集の投稿先チャンネルが見つかりませんでした。", ephemeral=True)
+            return
+
+        emoji = _role_recruit_emoji(self.role.name)
+        desc_lines = [str(self.body.value).strip()]
+        if str(self.detail.value).strip():
+            desc_lines.append("")
+            desc_lines.append(f"🕒 **人数・時間**: {str(self.detail.value).strip()}")
+        if interaction.user.voice and interaction.user.voice.channel:
+            desc_lines.append(f"🎙️ **待機VC**: {interaction.user.voice.channel.mention}")
+
+        embed = discord.Embed(
+            title=f"{emoji} {self.role.name}募集",
+            description="\n".join(desc_lines),
+            color=self.role.color if self.role.color.value != 0 else discord.Color.blurple(),
+        )
+        embed.set_author(name=interaction.user.display_name, icon_url=interaction.user.display_avatar.url)
+        embed.add_field(name="👥 参加表明（0人）", value="まだ参加表明はありません", inline=False)
+        embed.set_footer(text="参加したい方は下の「✋ 参加する / 取消」ボタンを押してください")
+
+        await defer_safely(interaction, ephemeral=True)
+        try:
+            await target_ch.send(
+                content=f"{self.role.mention} {interaction.user.mention} さんが **{self.role.name}** を募集しています！",
+                embed=embed,
+                view=RoleRecruitPostView(interaction.user.id, self.role.name),
+                allowed_mentions=discord.AllowedMentions(roles=True, users=True),
+            )
+            await reply_ephemeral(interaction, f"✅ {self.role.mention} 向けに募集を投稿しました（{target_ch.mention}）。")
+        except (discord.Forbidden, discord.HTTPException) as e:
+            await reply_ephemeral(interaction, f"❌ 募集を投稿できませんでした: {e}")
+
+
+class RoleRecruitButton(
+    discord.ui.DynamicItem[discord.ui.Button],
+    template=r"role_recruit:(?P<role_id>[0-9]+):(?P<channel_id>[0-9]+)",
+):
+    """Bot再起動後も動作する、指定ロールへのメンション付き募集ボタン。"""
+
+    def __init__(
+        self,
+        role_id: int,
+        channel_id: int = 0,
+        label: str = "募集する",
+        emoji: str = "📣",
+        style: discord.ButtonStyle = discord.ButtonStyle.primary,
+    ) -> None:
+        self.role_id = role_id
+        self.channel_id = channel_id
+        super().__init__(
+            discord.ui.Button(
+                label=label[:80],
+                emoji=emoji,
+                style=style,
+                custom_id=f"role_recruit:{role_id}:{channel_id}",
+            )
+        )
+
+    @classmethod
+    async def from_custom_id(
+        cls,
+        interaction: discord.Interaction,
+        item: discord.ui.Button,
+        match: re.Match[str],
+        /,
+    ) -> RoleRecruitButton:
+        return cls(
+            role_id=int(match["role_id"]),
+            channel_id=int(match["channel_id"]),
+            label=item.label or "募集する",
+            emoji=str(item.emoji) if item.emoji else "📣",
+            style=item.style or discord.ButtonStyle.primary,
+        )
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        if interaction.guild is None or not isinstance(interaction.user, discord.Member):
+            await interaction.response.send_message("サーバー内でのみ使えます。", ephemeral=True)
+            return
+        role = interaction.guild.get_role(self.role_id)
+        if role is None:
+            await interaction.response.send_message("⚠️ 対象のロールが見つかりませんでした。", ephemeral=True)
+            return
+        await interaction.response.send_modal(RoleRecruitModal(role, self.channel_id))
+
+
 class ChatRecruitCog(commands.Cog):
     """雑談募集パネルを管理するCog。"""
 
@@ -523,6 +715,72 @@ class ChatRecruitCog(commands.Cog):
             logger.warning("雑談募集ボタンの重複を確認できませんでした: channel=%s", channel.id)
 
 
+    @app_commands.command(
+        name="other_recruit_panel",
+        description="ゲーム・カラオケ等のロール向けにメンション付き募集をかけられるパネルを設置します",
+    )
+    @app_commands.describe(
+        role1="募集対象ロール 1（例: @ゲーム）",
+        role2="募集対象ロール 2（例: @カラオケ）",
+        role3="募集対象ロール 3（任意）",
+        role4="募集対象ロール 4（任意）",
+        role5="募集対象ロール 5（任意）",
+        title="パネルの見出し（省略時: その他募集）",
+        description="説明文（省略時はゲーム・カラオケ募集の案内文）",
+        post_channel="募集を投稿するチャンネル（省略時はこのチャンネル）",
+    )
+    @app_commands.default_permissions(manage_guild=True)
+    @app_commands.guild_only()
+    async def other_recruit_panel(
+        self,
+        interaction: discord.Interaction,
+        role1: discord.Role,
+        role2: discord.Role | None = None,
+        role3: discord.Role | None = None,
+        role4: discord.Role | None = None,
+        role5: discord.Role | None = None,
+        title: str = "その他募集",
+        description: str = "一緒にゲームやカラオケを楽しみませんか？\n募集したい内容のボタンを押してください。",
+        post_channel: discord.TextChannel | None = None,
+    ) -> None:
+        if interaction.guild is None or not isinstance(interaction.channel, (discord.TextChannel, discord.Thread)):
+            await interaction.response.send_message("テキストチャンネルで実行してください。", ephemeral=True)
+            return
+
+        roles = list(dict.fromkeys(r for r in (role1, role2, role3, role4, role5) if r is not None))
+        role_lines = "\n".join(r.mention for r in roles)
+        embed = discord.Embed(
+            title=title,
+            description=f"{description.replace('\\n', chr(10))}\n\n{role_lines}",
+            color=discord.Color.blurple(),
+        )
+
+        styles = (
+            discord.ButtonStyle.primary,
+            discord.ButtonStyle.success,
+            discord.ButtonStyle.secondary,
+            discord.ButtonStyle.primary,
+            discord.ButtonStyle.success,
+        )
+        target_cid = post_channel.id if post_channel is not None else 0
+        view = discord.ui.View(timeout=None)
+        for idx, role in enumerate(roles):
+            view.add_item(
+                RoleRecruitButton(
+                    role_id=role.id,
+                    channel_id=target_cid,
+                    label=f"{role.name}募集",
+                    emoji=_role_recruit_emoji(role.name),
+                    style=styles[idx % len(styles)],
+                )
+            )
+
+        await defer_safely(interaction, ephemeral=True)
+        await interaction.channel.send(embed=embed, view=view)
+        await reply_ephemeral(interaction, "✅ ロールメンション付きの募集パネルを設置しました。")
+
+
 async def setup(bot: commands.Bot) -> None:
     bot.add_dynamic_items(ChatRecruitButton)
+    bot.add_dynamic_items(RoleRecruitButton)
     await bot.add_cog(ChatRecruitCog(bot))
