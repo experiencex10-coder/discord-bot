@@ -737,6 +737,7 @@ class CombatStats:
     equip_label: str = "なし"
     support_skill_name: str = "聖光の癒やし・ルミエール"
     job_name: str = "勇者"
+    equipped_skill_labels: str = "なし"
 
 
 def compute_combat_stats(
@@ -745,9 +746,11 @@ def compute_combat_stats(
     *,
     job_key: str | None = None,
     job_level: int = 1,
+    equipped_skills: list[str] | tuple[str, ...] | None = None,
 ) -> CombatStats:
-    """ペットのレベル・進化段階・種族・ジョブ・愛着度・装備から戦闘ステータスを算出する。"""
+    """ペットのレベル・進化段階・種族・ジョブ・愛着度・装備・装備スキルから戦闘ステータスを算出する。"""
     from utils.pet_jobs import ALL_JOBS, get_job_info
+    from utils.pet_skills import PET_SKILLS
 
     spec = SPECIES_COMBAT.get(pet.species, SPECIES_COMBAT["dog"])
     lv = pet.level
@@ -782,18 +785,43 @@ def compute_combat_stats(
         crit_rate += float(eq.get("crit", 0.0))
         equip_label = f"{eq['emoji']} {eq['name']}"
 
+    skill_name = str(jinfo["skill_name"]) if jinfo else str(spec["skill_name"])
+    skill_emoji = str(jinfo["emoji"]) if jinfo else str(spec["skill_emoji"])
+    eq_skill_names: list[str] = []
+    if equipped_skills:
+        hp_s, atk_s, def_s, spd_s = 1.0, 1.0, 1.0, 1.0
+        for sk_key in equipped_skills:
+            sk = PET_SKILLS.get(sk_key)
+            if sk is None:
+                continue
+            hp_s += sk.hp_mult
+            atk_s += sk.atk_mult
+            def_s += sk.def_mult
+            spd_s += sk.spd_mult
+            crit_rate += sk.crit_bonus
+            if sk.override_skill_name:
+                skill_name = sk.override_skill_name
+            if sk.override_skill_emoji:
+                skill_emoji = sk.override_skill_emoji
+            eq_skill_names.append(f"{sk.emoji}{sk.name}")
+        max_hp = int(round(max_hp * hp_s))
+        atk = int(round(atk * atk_s))
+        defense = int(round(defense * def_s))
+        spd = int(round(spd * spd_s))
+
     return CombatStats(
         max_hp=max(50, max_hp),
         atk=max(10, atk),
         defense=max(5, defense),
         spd=max(8, spd),
-        crit_rate=min(0.60, crit_rate),
-        skill_name=str(jinfo["skill_name"]) if jinfo else str(spec["skill_name"]),
-        skill_emoji=str(jinfo["emoji"]) if jinfo else str(spec["skill_emoji"]),
+        crit_rate=min(0.65, crit_rate),
+        skill_name=skill_name,
+        skill_emoji=skill_emoji,
         stage_name=growth_stage(lv, pet.species),
         equip_label=equip_label,
         support_skill_name=str(jinfo["support_skill"]) if jinfo else str(spec.get("support_skill", "聖光の癒やし・ルミエール")),
         job_name=str(jinfo["name"]) if jinfo else str(spec.get("job_name", "勇者")),
+        equipped_skill_labels=" / ".join(eq_skill_names) if eq_skill_names else "なし",
     )
 
 

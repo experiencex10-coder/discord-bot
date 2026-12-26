@@ -213,6 +213,19 @@ CREATE TABLE IF NOT EXISTS pet_equipped (
     item_id TEXT NOT NULL,
     PRIMARY KEY (guild_id, user_id, slot)
 );
+CREATE TABLE IF NOT EXISTS pet_skills_learned (
+    guild_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    skill_key TEXT NOT NULL,
+    PRIMARY KEY (guild_id, user_id, skill_key)
+);
+CREATE TABLE IF NOT EXISTS pet_skills_equipped (
+    guild_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    slot INTEGER NOT NULL,
+    skill_key TEXT NOT NULL,
+    PRIMARY KEY (guild_id, user_id, slot)
+);
 CREATE TABLE IF NOT EXISTS pet_settings (
     guild_id INTEGER PRIMARY KEY,
     battle_start_hour INTEGER,
@@ -1225,6 +1238,91 @@ class PetStore:
             self._conn.commit()
         new_lv = job_level_progress(new_xp)[0]
         return job_key, new_xp, old_lv, new_lv
+
+    # --- スキルポイント・スキル習得＆装備（最大3枠） ---
+    def get_learned_skills(self, guild_id: int, user_id: int) -> list[str]:
+        from utils.pet_skills import PET_SKILLS
+
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT skill_key FROM pet_skills_learned WHERE guild_id = ? AND user_id = ? ORDER BY skill_key",
+                (guild_id, user_id),
+            ).fetchall()
+        return [str(r[0]) for r in rows if str(r[0]) in PET_SKILLS]
+
+    def get_equipped_skills(self, guild_id: int, user_id: int) -> list[str]:
+        from utils.pet_skills import PET_SKILLS
+
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT skill_key FROM pet_skills_equipped WHERE guild_id = ? AND user_id = ? ORDER BY slot",
+                (guild_id, user_id),
+            ).fetchall()
+        return [str(r[0]) for r in rows if str(r[0]) in PET_SKILLS]
+
+    def learn_skill(self, guild_id: int, user_id: int, skill_key: str) -> tuple[bool, str]:
+        from utils.pet_skills import PET_SKILLS, available_skill_points
+
+        sk = PET_SKILLS.get(skill_key)
+        if sk is None:
+            return False, "そのスキルは存在しません。"
+        pet = self.get(guild_id, user_id)
+        if pet is None:
+            return False, "先にペットを迎えてください。"
+        learned = self.get_learned_skills(guild_id, user_id)
+        if skill_key in learned:
+            return False, f"{sk.emoji} **{sk.name}** はすでに習得済みです。"
+        rem_sp = available_skill_points(pet.level, learned)
+        if rem_sp < sk.sp_cost:
+            return False, f"スキルポイント（SP）が足りません（必要: **{sk.sp_cost} SP** / 残り: **{rem_sp} SP**）。"
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR IGNORE INTO pet_skills_learned (guild_id, user_id, skill_key) VALUES (?, ?, ?)",
+                (guild_id, user_id, skill_key),
+            )
+            self._conn.commit()
+        return True, f"✨ {sk.emoji} **{sk.name}** を習得しました！（消費 {sk.sp_cost} SP）"
+
+    def toggle_equip_skill(self, guild_id: int, user_id: int, skill_key: str) -> tuple[bool, str]:
+        from utils.pet_skills import MAX_EQUIP_SKILLS, PET_SKILLS
+
+        sk = PET_SKILLS.get(skill_key)
+        if sk is None:
+            return False, "そのスキルは存在しません。"
+        learned = self.get_learned_skills(guild_id, user_id)
+        if skill_key not in learned:
+            return False, f"{sk.emoji} **{sk.name}** をまだ習得していません。"
+        equipped = self.get_equipped_skills(guild_id, user_id)
+        if skill_key in equipped:
+            new_eq = [k for k in equipped if k != skill_key]
+            msg = f"↩️ {sk.emoji} **{sk.name}** を装備から外しました。"
+        else:
+            if len(equipped) >= MAX_EQUIP_SKILLS:
+                return False, f"スキル装備枠（最大 **{MAX_EQUIP_SKILLS}枠**）がいっぱいです。先にどれかを外してください。"
+            new_eq = equipped + [skill_key]
+            msg = f"⚡ {sk.emoji} **{sk.name}** をスキル枠（{len(new_eq)}/{MAX_EQUIP_SKILLS}）に装備しました！"
+        with self._lock:
+            self._conn.execute(
+                "DELETE FROM pet_skills_equipped WHERE guild_id = ? AND user_id = ?",
+                (guild_id, user_id),
+            )
+            for idx, k in enumerate(new_eq, 1):
+                self._conn.execute(
+                    "INSERT INTO pet_skills_equipped (guild_id, user_id, slot, skill_key) VALUES (?, ?, ?, ?)",
+                    (guild_id, user_id, idx, k),
+                )
+            self._conn.commit()
+        return True, msg
+
+    def reset_skills(self, guild_id: int, user_id: int) -> int:
+        learned = self.get_learned_skills(guild_id, user_id)
+        if not learned:
+            return 0
+        with self._lock:
+            self._conn.execute("DELETE FROM pet_skills_equipped WHERE guild_id = ? AND user_id = ?", (guild_id, user_id))
+            self._conn.execute("DELETE FROM pet_skills_learned WHERE guild_id = ? AND user_id = ?", (guild_id, user_id))
+            self._conn.commit()
+        return len(learned)
 
     def get_pet_settings(self, guild_id: int) -> PetGuildSettings:
         with self._lock:

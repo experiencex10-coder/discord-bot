@@ -824,6 +824,111 @@ class CraftSelectView(discord.ui.View):
         await self.cog.handle_craft_execute(interaction, recipe_key)
 
 
+class PetSkillView(discord.ui.View):
+    """スキル習得（SP消費）・スキル装備/解除（最大3枠）・SPリセット用UI。"""
+
+    def __init__(self, cog: PetCog, guild_id: int, owner_id: int, pet: Pet) -> None:
+        super().__init__(timeout=300)
+        self.cog = cog
+        self.guild_id = guild_id
+        self.owner_id = owner_id
+        self.pet = pet
+
+        from utils.pet_skills import PET_SKILLS, available_skill_points
+
+        learned = cog.store.get_learned_skills(guild_id, owner_id)
+        equipped = cog.store.get_equipped_skills(guild_id, owner_id)
+        rem_sp = available_skill_points(pet.level, learned)
+
+        # Row 0: 未習得スキルを習得するセレクト
+        learn_opts = [
+            discord.SelectOption(
+                label=f"{sk.name}（{sk.sp_cost}SP）" + (" [習得可]" if rem_sp >= sk.sp_cost else " [SP不足]"),
+                value=k,
+                emoji=sk.emoji,
+                description=sk.desc[:100],
+            )
+            for k, sk in PET_SKILLS.items()
+            if k not in learned
+        ]
+        if learn_opts:
+            learn_sel = discord.ui.Select(
+                placeholder=f"📘 スキルを習得する（残り {rem_sp} SP）",
+                options=learn_opts[:25],
+                row=0,
+            )
+            learn_sel.callback = self._on_learn
+            self.add_item(learn_sel)
+
+        # Row 1: 習得済みスキルを装備/解除するセレクト
+        if learned:
+            eq_opts = [
+                discord.SelectOption(
+                    label=f"{PET_SKILLS[k].name} [{'装備中→外す' if k in equipped else '未装備→装備'}]",
+                    value=k,
+                    emoji=PET_SKILLS[k].emoji,
+                    description=PET_SKILLS[k].desc[:100],
+                )
+                for k in learned
+            ]
+            eq_sel = discord.ui.Select(
+                placeholder="⚡ 習得済みスキルの装備 / 解除（最大3枠）",
+                options=eq_opts[:25],
+                row=1,
+            )
+            eq_sel.callback = self._on_toggle_equip
+            self.add_item(eq_sel)
+
+        # Row 2: SPリセットボタン
+        reset_btn = discord.ui.Button(
+            label="スキルをリセット（SP全返却）",
+            style=discord.ButtonStyle.secondary,
+            emoji="🔄",
+            disabled=(len(learned) == 0),
+            row=2,
+        )
+        reset_btn.callback = self._on_reset
+        self.add_item(reset_btn)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.owner_id:
+            await interaction.response.send_message("本人のみ操作できます。", ephemeral=True)
+            return False
+        return True
+
+    async def on_error(self, interaction: discord.Interaction, error: Exception, item: discord.ui.Item) -> None:
+        logger.exception("PetSkillView error (item=%s)", item, exc_info=error)
+        try:
+            if not interaction.response.is_done():
+                await interaction.response.send_message("操作中にエラーが発生しました。", ephemeral=True)
+            else:
+                await interaction.followup.send("操作中にエラーが発生しました。", ephemeral=True)
+        except discord.HTTPException:
+            pass
+
+    async def _refresh(self, interaction: discord.Interaction, notice: str) -> None:
+        pet = self.cog.store.get(self.guild_id, self.owner_id) or self.pet
+        embed = self.cog._build_skill_embed(self.guild_id, self.owner_id, pet, notice=notice)
+        await interaction.response.edit_message(
+            embed=embed,
+            view=PetSkillView(self.cog, self.guild_id, self.owner_id, pet),
+        )
+
+    async def _on_learn(self, interaction: discord.Interaction) -> None:
+        key = interaction.data["values"][0]  # type: ignore[index]
+        _ok, msg = self.cog.store.learn_skill(self.guild_id, self.owner_id, key)
+        await self._refresh(interaction, msg)
+
+    async def _on_toggle_equip(self, interaction: discord.Interaction) -> None:
+        key = interaction.data["values"][0]  # type: ignore[index]
+        _ok, msg = self.cog.store.toggle_equip_skill(self.guild_id, self.owner_id, key)
+        await self._refresh(interaction, msg)
+
+    async def _on_reset(self, interaction: discord.Interaction) -> None:
+        cnt = self.cog.store.reset_skills(self.guild_id, self.owner_id)
+        await self._refresh(interaction, f"🔄 習得済みスキル（{cnt}個）をリセットし、SPをすべて返却しました！")
+
+
 class PetJobView(discord.ui.View):
     """ジョブ変更・上級ジョブ転職用ビュー。"""
 
@@ -2238,8 +2343,16 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             return
         self._pvp_cooldowns[cd_key] = now
 
-        sa = compute_combat_stats(pet_a, self.store.get_equipped(guild.id, challenger.id))
-        sb = compute_combat_stats(pet_b, self.store.get_equipped(guild.id, opponent.id))
+        sa = compute_combat_stats(
+            pet_a,
+            self.store.get_equipped(guild.id, challenger.id),
+            equipped_skills=self.store.get_equipped_skills(guild.id, challenger.id),
+        )
+        sb = compute_combat_stats(
+            pet_b,
+            self.store.get_equipped(guild.id, opponent.id),
+            equipped_skills=self.store.get_equipped_skills(guild.id, opponent.id),
+        )
         bt_note = "\n🔥 **バトルタイム開催中！** 報酬UP＆クールダウン半減！" if bt else ""
         embed = discord.Embed(
             title="⚔️ ペットバトルの挑戦状！",
@@ -2552,6 +2665,58 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             embed=self._build_job_embed(member, pet, new_key, new_xp),
             view=PetJobView(self, member.id, new_key, new_lv),
         )
+
+    @app_commands.command(name="skill", description="スキルポイント（SP）を使ってスキルを習得・装備（最大3枠）します")
+    @app_commands.guild_only()
+    async def skill(self, interaction: discord.Interaction) -> None:
+        ctx = self._require_guild_member(interaction)
+        if ctx is None:
+            await interaction.response.send_message("サーバー内でのみ使えます。", ephemeral=True)
+            return
+        guild, member = ctx
+        pet = self.store.get(guild.id, member.id)
+        if pet is None:
+            await interaction.response.send_message("先に `/pet menu` でペットを迎えてください。", ephemeral=True)
+            return
+        embed = self._build_skill_embed(guild.id, member.id, pet)
+        view = PetSkillView(self, guild.id, member.id, pet)
+        await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
+
+    def _build_skill_embed(self, guild_id: int, user_id: int, pet: Pet, notice: str | None = None) -> discord.Embed:
+        from utils.pet_skills import MAX_EQUIP_SKILLS, PET_SKILLS, available_skill_points, total_skill_points
+
+        learned = self.store.get_learned_skills(guild_id, user_id)
+        equipped = self.store.get_equipped_skills(guild_id, user_id)
+        tot_sp = total_skill_points(pet.level)
+        rem_sp = available_skill_points(pet.level, learned)
+
+        eq_lines = [
+            f"`枠{i}` {PET_SKILLS[k].emoji} **{PET_SKILLS[k].name}** — {PET_SKILLS[k].desc}"
+            for i, k in enumerate(equipped, 1)
+        ] or ["まだスキルが装備されていません（習得後、下のメニューから最大3枠まで装備できます）"]
+
+        all_lines = []
+        for k, sk in PET_SKILLS.items():
+            tag = "⚡装備中" if k in equipped else ("✅習得済" if k in learned else f"📘{sk.sp_cost}SP")
+            kind = "必殺" if sk.kind == "active" else "常時"
+            all_lines.append(f"`[{tag}]` {sk.emoji} **{sk.name}**（{kind}）— {sk.desc}")
+
+        header = f"{notice}\n\n" if notice else ""
+        embed = discord.Embed(
+            title=f"📘 {pet.name} のスキル習得＆装備（残りSP: {rem_sp} / 総SP: {tot_sp}）",
+            description=(
+                f"{header}ペットのレベルに応じてスキルポイント（SP）が増えます（Lv.2ごとに+1SP）。\n"
+                f"習得したスキルから **最大 {MAX_EQUIP_SKILLS}枠** まで装備してバトルへ持ち込めます！"
+            ),
+            color=0x5DADE2,
+        )
+        embed.add_field(
+            name=f"⚡ 装備中スキル（{len(equipped)} / {MAX_EQUIP_SKILLS}枠）",
+            value="\n".join(eq_lines),
+            inline=False,
+        )
+        embed.add_field(name="📖 スキル一覧（全12種）", value="\n".join(all_lines), inline=False)
+        return embed
 
     @app_commands.command(name="job", description="ペットのジョブ確認・変更・上級ジョブへの転職を行います")
     @app_commands.guild_only()
@@ -3093,13 +3258,20 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         jkey, jxp = self.store.get_job(guild.id, target.id, species=pet.species)
         jlv = job_level_progress(jxp)[0]
         jinfo = get_job_info(jkey)
-        stats = compute_combat_stats(pet, equipped, job_key=jkey, job_level=jlv)
+        stats = compute_combat_stats(
+            pet,
+            equipped,
+            job_key=jkey,
+            job_level=jlv,
+            equipped_skills=self.store.get_equipped_skills(guild.id, target.id),
+        )
         rec = self.store.get_record(guild.id, target.id)
         embed = discord.Embed(
             title=f"{pet.species_info['emoji']} {pet.name} の戦闘ステータス＆戦績",
             description=(
                 f"{target.mention} の相棒　／　**Lv.{pet.level} {stats.stage_name}**\n"
-                f"ジョブ: {jinfo['emoji']} **{jinfo['name']}**（ジョブLv.**{jlv}**）"
+                f"ジョブ: {jinfo['emoji']} **{jinfo['name']}**（ジョブLv.**{jlv}**）\n"
+                f"装備スキル: {stats.equipped_skill_labels}"
             ),
             color=0xD4AF37,
         )
