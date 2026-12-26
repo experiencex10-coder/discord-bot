@@ -14,6 +14,17 @@ SPRITE_SIZE = 256
 STAGE_PX = {1: 150, 2: 190, 3: 250}
 
 SPECIES_KEYS = ("dog", "cat", "fox", "owl")
+SPECIAL_SPECIES_KEYS = (
+    "dragon",
+    "unicorn",
+    "phoenix",
+    "fenrir",
+    "carbuncle",
+    "griffin",
+    "snow_rabbit",
+    "star_slime",
+)
+ALL_SPECIES_KEYS = SPECIES_KEYS + SPECIAL_SPECIES_KEYS
 CHART_ORDER = ("dog", "cat", "owl", "fox")
 SPECIES_LABELS = {
     "dog": "犬",
@@ -32,7 +43,7 @@ FONT_JP = Path(r"C:\Windows\Fonts\YuGothM.ttc")
 
 
 def sprite_path(species: str, level: int = 1) -> Path:
-    key = species if species in SPECIES_KEYS else "dog"
+    key = species if species in ALL_SPECIES_KEYS else "dog"
     stage = evolution_stage(level)
     path = ASSET_DIR / f"{key}_lv{stage}.png"
     if path.exists():
@@ -160,7 +171,7 @@ def render_pet_image(
     accessories: tuple[str, ...] | list[str] | dict[str, str] | str | None = None,
 ) -> bytes:
     ensure_sprite_files()
-    key = species if species in SPECIES_KEYS else "dog"
+    key = species if species in ALL_SPECIES_KEYS else "dog"
     pet_level = max(1, int(level))
     stage = evolution_stage(pet_level)
     size = STAGE_PX[stage]
@@ -561,7 +572,7 @@ def render_pet_gif(
             return custom.read_bytes()
 
     ensure_sprite_files()
-    key = species if species in SPECIES_KEYS else "dog"
+    key = species if species in ALL_SPECIES_KEYS else "dog"
     size = STAGE_PX[stage]
     base_sprite = _apply_accessory(_fit_sprite(key, pet_level, size), accessory, species=key, stage=stage)
     pad_x = 34
@@ -848,7 +859,7 @@ def render_final_evolution_card(
     draw.text((width // 2, 245), "×", font=_font(FONT_JP_BOLD, 48), fill=gold, anchor="mm")
 
     # 右側：最終進化りすモン
-    key = species if species in SPECIES_KEYS else "dog"
+    key = species if species in ALL_SPECIES_KEYS else "dog"
     pet_box = 220
     pet_cx, pet_cy = 665, 238
     sprite = _fit_sprite(key, max(50, level), pet_box)
@@ -878,7 +889,7 @@ def dressed_sprite(
     size: int = 220,
 ) -> Image.Image:
     """マイルーム・Web描画用のペットスプライト（装飾品対応の互換関数）。"""
-    key = species if species in SPECIES_KEYS else "dog"
+    key = species if species in ALL_SPECIES_KEYS else "dog"
     stage = evolution_stage(level)
     sprite = _fit_sprite(key, level, size)
     acc_keys: list[str] = []

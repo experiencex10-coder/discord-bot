@@ -2859,13 +2859,20 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         res = roll_scout(battle_time=bt)
         if res.found_species is not None:
             info = SPECIAL_SPECIES[res.found_species]
+            cur_pet = self.store.get(guild.id, member.id)
+            preview_lv = cur_pet.level if cur_pet is not None else 1
+            img_bytes = await asyncio.to_thread(render_pet_image, res.found_species, preview_lv)
+            fname = f"scout_{res.found_species}_lv{preview_lv}.png"
+            file = discord.File(io.BytesIO(img_bytes), filename=fname)
             embed = discord.Embed(
                 title=f"🤝 スカウト遭遇！ {info['emoji']} {info['name']}",
                 description=res.message,
                 color=0xD4AF37,
             )
+            embed.set_image(url=f"attachment://{fname}")
             await interaction.response.send_message(
                 embed=embed,
+                file=file,
                 view=ScoutAcceptView(self, member.id, res.found_species),
             )
             return

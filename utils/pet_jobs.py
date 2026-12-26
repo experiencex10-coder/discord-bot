@@ -264,6 +264,11 @@ SPECIES_DEFAULT_JOB: dict[str, str] = {
     "dragon": "hero",
     "unicorn": "priest",
     "phoenix": "mage",
+    "fenrir": "warrior",
+    "carbuncle": "priest",
+    "griffin": "hero",
+    "snow_rabbit": "mage",
+    "star_slime": "warrior",
 }
 
 

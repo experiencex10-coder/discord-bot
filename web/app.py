@@ -35,7 +35,7 @@ from utils.myroom import (
 )
 from utils.pairs import get_partner
 from utils.pet_image import render_pet_image
-from utils.pets import ACCESSORIES, ACCESSORY_SLOTS, SPECIES, PetStore, evolution_stage, growth_stage
+from utils.pets import ACCESSORIES, ACCESSORY_SLOTS, SPECIAL_SPECIES, SPECIES, PetStore, evolution_stage, growth_stage
 
 ROOT = Path(__file__).resolve().parent.parent
 PET_DIR = ROOT / "assets" / "pets"
@@ -109,7 +109,7 @@ def create_app() -> Flask:
         if pet is None:
             return None
         stage = evolution_stage(pet.level)
-        species = pet.species if pet.species in SPECIES else "dog"
+        species = pet.species if (pet.species in SPECIES or pet.species in SPECIAL_SPECIES) else "dog"
         worn = ",".join(pet.equipped)
         return {
             "name": pet.name,
@@ -222,7 +222,7 @@ def create_app() -> Flask:
         pet = pets.get(_guild_id(), owner_id)
         if pet is None:
             return jsonify({"ok": False, "error": "ペットがいません。"}), 404
-        species = pet.species if pet.species in SPECIES else "dog"
+        species = pet.species if (pet.species in SPECIES or pet.species in SPECIAL_SPECIES) else "dog"
         image = render_pet_image(species, pet.level, pet.equipped)
         return send_file(BytesIO(image), mimetype="image/png")
 

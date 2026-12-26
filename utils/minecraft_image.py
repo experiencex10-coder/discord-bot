@@ -9,7 +9,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 from utils.minecraft import BIOMES, PICKAXES, McProfile
-from utils.pet_image import _apply_accessory, _fit_sprite
+from utils.pet_image import ALL_SPECIES_KEYS, _apply_accessory, _fit_sprite
 from utils.pets import Pet, evolution_stage
 
 FONT_BOLD = Path(r"C:\Windows\Fonts\YuGothB.ttc")
@@ -170,7 +170,7 @@ def render_minecraft_scene(
 
     # 2. ペット（装備中装飾品込み）＋つるはしを中央ブロック地面上に配置
     if pet is not None:
-        sp = pet.species if pet.species in ("dog", "cat", "fox", "owl") else "dog"
+        sp = pet.species if pet.species in ALL_SPECIES_KEYS else "dog"
         st = evolution_stage(pet.level)
         pet_im = _apply_accessory(_fit_sprite(sp, pet.level, 196), accessory, species=sp, stage=st)
         px_x = W // 2 - pet_im.width // 2 - 20
