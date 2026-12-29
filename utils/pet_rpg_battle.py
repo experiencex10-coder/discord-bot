@@ -18,7 +18,7 @@ from utils.pets import Pet
 BATTLE_ASSET_DIR = Path(__file__).resolve().parent.parent / "assets" / "battle"
 MOTIONS_DIR = BATTLE_ASSET_DIR / "motions"
 BASE_SCENE_FILE = BATTLE_ASSET_DIR / "final_boss_scene.jpg"
-from utils.fonts import FONT_JP_BOLD as FONT_BOLD_PATH
+from utils.fonts import FONT_JP_BOLD as FONT_BOLD_PATH, load_font
 
 W, H = 1280, 720
 NAVY = (15, 20, 52)
@@ -548,15 +548,8 @@ _CACHED_MOTIONS: dict[str, list[Image.Image]] = {}
 _FONT_CACHE: dict[int, ImageFont.FreeTypeFont] = {}
 
 
-def _font(size: int) -> ImageFont.FreeTypeFont:
-    f = _FONT_CACHE.get(size)
-    if f is None:
-        if FONT_BOLD_PATH.exists():
-            f = ImageFont.truetype(str(FONT_BOLD_PATH), size=size)
-        else:
-            f = ImageFont.load_default()
-        _FONT_CACHE[size] = f
-    return f
+def _font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    return load_font(FONT_BOLD_PATH, size)
 
 
 def _get_base_assets() -> tuple[Image.Image, dict[str, Image.Image]]:

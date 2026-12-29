@@ -12,15 +12,12 @@ from utils.minecraft import BIOMES, PICKAXES, McProfile
 from utils.pet_image import ALL_SPECIES_KEYS, _apply_accessory, _fit_sprite
 from utils.pets import Pet, evolution_stage
 
-from utils.fonts import FONT_JP_BOLD as FONT_BOLD
+from utils.fonts import FONT_JP_BOLD as FONT_BOLD, load_font
 W, H = 900, 500
 
 
 def _font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    try:
-        return ImageFont.truetype(str(FONT_BOLD), size=size)
-    except OSError:
-        return ImageFont.load_default()
+    return load_font(FONT_BOLD, size)
 
 
 def _clean_text(text: str) -> str:

@@ -10,7 +10,7 @@ from PIL import Image, ImageDraw, ImageFont
 from utils.myroom import FLOORS, ITEMS, SLOT_XY, SLOTS, THEME_LOOKS, WALLPAPERS
 from utils.pet_image import dressed_sprite
 
-from utils.fonts import FONT_JP, FONT_JP_BOLD
+from utils.fonts import FONT_JP, FONT_JP_BOLD, load_font
 
 WALL_COLORS = {
     "cream": {"wall": (232, 214, 186), "wall_side": (214, 190, 158), "trim": (120, 86, 58), "sky": (168, 206, 214)},
@@ -93,10 +93,7 @@ ITEM_TINT = {
 
 
 def _font(path: Path, size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    try:
-        return ImageFont.truetype(str(path), size)
-    except OSError:
-        return ImageFont.load_default()
+    return load_font(path, size)
 
 
 def _kind(item_id: str) -> str:

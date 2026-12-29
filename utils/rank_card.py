@@ -119,7 +119,7 @@ def _rgba(color: tuple[int, int, int], alpha: int = 255) -> tuple[int, int, int,
 def _lighten(color: tuple[int, int, int], amount: float = 0.35) -> tuple[int, int, int]:
     return tuple(int(c + (255 - c) * amount) for c in color)
 
-from utils.fonts import FONT_JP, FONT_JP_BOLD, FONT_LATIN, FONT_SERIF
+from utils.fonts import FONT_JP, FONT_JP_BOLD, FONT_LATIN, FONT_SERIF, load_font
 
 
 @dataclass(frozen=True)
@@ -137,22 +137,8 @@ _FONT_CACHE: dict[tuple[str, int, int], ImageFont.FreeTypeFont | ImageFont.Image
 _PREPARED_BG: Image.Image | None = None
 
 
-def _font(path: Path, size: int, index: int = 0) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    key = (str(path), size, index)
-    cached = _FONT_CACHE.get(key)
-    if cached is not None:
-        return cached
-    try:
-        if path.suffix.lower() == ".ttc":
-            font: ImageFont.FreeTypeFont | ImageFont.ImageFont = ImageFont.truetype(
-                str(path), size=size, index=index
-            )
-        else:
-            font = ImageFont.truetype(str(path), size=size)
-    except OSError:
-        font = ImageFont.load_default()
-    _FONT_CACHE[key] = font
-    return font
+def _font(path: Path, size: int, index: int | None = None) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    return load_font(path, size, index=index)
 
 
 def _fit_font(
@@ -162,7 +148,7 @@ def _fit_font(
     max_width: int,
     start: int,
     minimum: int = 14,
-    index: int = 0,
+    index: int | None = None,
 ) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     size = start
     while size > minimum:

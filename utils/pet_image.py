@@ -38,7 +38,7 @@ SPECIES_SUB = {
     "fox": "フォックス",
     "owl": "オウル",
 }
-from utils.fonts import FONT_JP, FONT_JP_BOLD
+from utils.fonts import FONT_JP, FONT_JP_BOLD, load_font
 
 
 def sprite_path(species: str, level: int = 1) -> Path:
@@ -72,13 +72,7 @@ def ensure_sprite_files() -> None:
 
 
 def _font(path: Path, size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    try:
-        return ImageFont.truetype(str(path), size=size, index=0)
-    except OSError:
-        try:
-            return ImageFont.truetype(str(path), size=size)
-        except OSError:
-            return ImageFont.load_default()
+    return load_font(path, size)
 
 
 def _fit_sprite(species: str, level: int, box: int) -> Image.Image:

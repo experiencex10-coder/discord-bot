@@ -15,7 +15,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 XMAS_DB = DATA_DIR / "christmas_event.db"
-from utils.fonts import FONT_JP_BOLD as FONT_BOLD
+from utils.fonts import FONT_JP_BOLD as FONT_BOLD, load_font
 JST = datetime.timezone(datetime.timedelta(hours=9))
 
 BOSS_NAME = "聖夜の氷龍 ホーリー・スノードラゴン"
@@ -372,10 +372,7 @@ class ChristmasEventStore:
 
 
 def _font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    try:
-        return ImageFont.truetype(str(FONT_BOLD), size=size)
-    except OSError:
-        return ImageFont.load_default()
+    return load_font(FONT_BOLD, size)
 
 
 def _clean_text(text: str) -> str:

@@ -8,7 +8,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 CARD_PATH = Path(__file__).resolve().parent.parent / "assets" / "christmas_card.webp"
-from utils.fonts import FONT_JP, FONT_JP_BOLD
+from utils.fonts import FONT_JP, FONT_JP_BOLD, load_font
 
 AVATAR_CENTER = (724, 143)
 AVATAR_RADIUS = 46
@@ -35,21 +35,7 @@ _CARD_BG: Image.Image | None = None
 
 
 def _font(path: Path, size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    key = (str(path), size)
-    cached = _FONT_CACHE.get(key)
-    if cached is not None:
-        return cached
-    try:
-        if path.suffix.lower() == ".ttc":
-            font: ImageFont.FreeTypeFont | ImageFont.ImageFont = ImageFont.truetype(
-                str(path), size=size, index=0
-            )
-        else:
-            font = ImageFont.truetype(str(path), size=size)
-    except OSError:
-        font = ImageFont.load_default()
-    _FONT_CACHE[key] = font
-    return font
+    return load_font(path, size)
 
 
 def _card_bg() -> Image.Image:
