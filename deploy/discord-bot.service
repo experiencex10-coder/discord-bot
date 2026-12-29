@@ -1,0 +1,30 @@
+# Ubuntu サーバー用 systemd 常駐設定テンプレート
+#
+# 設置手順:
+#   1. <YOUR_USER> と /home/<YOUR_USER>/discord-bot を実際のユーザー名・パスに書き換える
+#   2. sudo cp deploy/discord-bot.service /etc/systemd/system/discord-bot.service
+#   3. sudo systemctl daemon-reload
+#   4. sudo systemctl enable --now discord-bot
+#
+# 更新反映:
+#   git pull origin main && sudo systemctl restart discord-bot
+#
+# ログ確認:
+#   journalctl -u discord-bot -f
+
+[Unit]
+Description=Discord Server Bot (Restart)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=<YOUR_USER>
+WorkingDirectory=/home/<YOUR_USER>/discord-bot
+ExecStart=/home/<YOUR_USER>/discord-bot/.venv/bin/python /home/<YOUR_USER>/discord-bot/bot.py
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

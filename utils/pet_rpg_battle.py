@@ -18,7 +18,7 @@ from utils.pets import Pet
 BATTLE_ASSET_DIR = Path(__file__).resolve().parent.parent / "assets" / "battle"
 MOTIONS_DIR = BATTLE_ASSET_DIR / "motions"
 BASE_SCENE_FILE = BATTLE_ASSET_DIR / "final_boss_scene.jpg"
-FONT_BOLD_PATH = Path(r"C:\Windows\Fonts\YuGothB.ttc")
+from utils.fonts import FONT_JP_BOLD as FONT_BOLD_PATH
 
 W, H = 1280, 720
 NAVY = (15, 20, 52)

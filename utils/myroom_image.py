@@ -10,8 +10,7 @@ from PIL import Image, ImageDraw, ImageFont
 from utils.myroom import FLOORS, ITEMS, SLOT_XY, SLOTS, THEME_LOOKS, WALLPAPERS
 from utils.pet_image import dressed_sprite
 
-FONT_JP_BOLD = Path(r"C:\Windows\Fonts\YuGothB.ttc")
-FONT_JP = Path(r"C:\Windows\Fonts\YuGothM.ttc")
+from utils.fonts import FONT_JP, FONT_JP_BOLD
 
 WALL_COLORS = {
     "cream": {"wall": (232, 214, 186), "wall_side": (214, 190, 158), "trim": (120, 86, 58), "sky": (168, 206, 214)},

@@ -119,10 +119,7 @@ def _rgba(color: tuple[int, int, int], alpha: int = 255) -> tuple[int, int, int,
 def _lighten(color: tuple[int, int, int], amount: float = 0.35) -> tuple[int, int, int]:
     return tuple(int(c + (255 - c) * amount) for c in color)
 
-FONT_SERIF = Path(r"C:\Windows\Fonts\yumindb.ttf")
-FONT_JP_BOLD = Path(r"C:\Windows\Fonts\YuGothB.ttc")
-FONT_JP = Path(r"C:\Windows\Fonts\YuGothM.ttc")
-FONT_LATIN = Path(r"C:\Windows\Fonts\timesbd.ttf")
+from utils.fonts import FONT_JP, FONT_JP_BOLD, FONT_LATIN, FONT_SERIF
 
 
 @dataclass(frozen=True)

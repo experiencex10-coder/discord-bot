@@ -15,7 +15,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 XMAS_DB = DATA_DIR / "christmas_event.db"
-FONT_BOLD = Path(r"C:\Windows\Fonts\YuGothB.ttc")
+from utils.fonts import FONT_JP_BOLD as FONT_BOLD
 JST = datetime.timezone(datetime.timedelta(hours=9))
 
 BOSS_NAME = "聖夜の氷龍 ホーリー・スノードラゴン"

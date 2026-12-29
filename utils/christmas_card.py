@@ -8,8 +8,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 CARD_PATH = Path(__file__).resolve().parent.parent / "assets" / "christmas_card.webp"
-FONT_JP_BOLD = Path(r"C:\Windows\Fonts\YuGothB.ttc")
-FONT_JP = Path(r"C:\Windows\Fonts\YuGothM.ttc")
+from utils.fonts import FONT_JP, FONT_JP_BOLD
 
 AVATAR_CENTER = (724, 143)
 AVATAR_RADIUS = 46

@@ -38,8 +38,7 @@ SPECIES_SUB = {
     "fox": "フォックス",
     "owl": "オウル",
 }
-FONT_JP_BOLD = Path(r"C:\Windows\Fonts\YuGothB.ttc")
-FONT_JP = Path(r"C:\Windows\Fonts\YuGothM.ttc")
+from utils.fonts import FONT_JP, FONT_JP_BOLD
 
 
 def sprite_path(species: str, level: int = 1) -> Path:
