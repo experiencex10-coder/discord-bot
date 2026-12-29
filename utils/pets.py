@@ -217,6 +217,7 @@ CREATE TABLE IF NOT EXISTS pet_skills_learned (
     guild_id INTEGER NOT NULL,
     user_id INTEGER NOT NULL,
     skill_key TEXT NOT NULL,
+    skill_level INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY (guild_id, user_id, skill_key)
 );
 CREATE TABLE IF NOT EXISTS pet_skills_equipped (
@@ -604,6 +605,15 @@ class PetStore:
                     "UPDATE pets SET xp = ?, max100 = 1 WHERE guild_id = ? AND user_id = ?",
                     (total_food_for_level(new_level), guild_id, user_id),
                 )
+            self._conn.commit()
+        sk_cols = {
+            str(row[1])
+            for row in self._conn.execute("PRAGMA table_info(pet_skills_learned)").fetchall()
+        }
+        if "skill_level" not in sk_cols:
+            self._conn.execute(
+                "ALTER TABLE pet_skills_learned ADD COLUMN skill_level INTEGER NOT NULL DEFAULT 1"
+            )
             self._conn.commit()
 
     def close(self) -> None:
@@ -1239,16 +1249,23 @@ class PetStore:
         new_lv = job_level_progress(new_xp)[0]
         return job_key, new_xp, old_lv, new_lv
 
-    # --- スキルポイント・スキル習得＆装備（最大3枠） ---
-    def get_learned_skills(self, guild_id: int, user_id: int) -> list[str]:
-        from utils.pet_skills import PET_SKILLS
+    # --- スキルポイント・スキル習得＆Lv強化＆装備（最大3枠） ---
+    def get_learned_skill_levels(self, guild_id: int, user_id: int) -> dict[str, int]:
+        from utils.pet_skills import MAX_SKILL_LEVEL, PET_SKILLS
 
         with self._lock:
             rows = self._conn.execute(
-                "SELECT skill_key FROM pet_skills_learned WHERE guild_id = ? AND user_id = ? ORDER BY skill_key",
+                "SELECT skill_key, skill_level FROM pet_skills_learned WHERE guild_id = ? AND user_id = ? ORDER BY skill_key",
                 (guild_id, user_id),
             ).fetchall()
-        return [str(r[0]) for r in rows if str(r[0]) in PET_SKILLS]
+        return {
+            str(r[0]): max(1, min(MAX_SKILL_LEVEL, int(r[1] or 1)))
+            for r in rows
+            if str(r[0]) in PET_SKILLS
+        }
+
+    def get_learned_skills(self, guild_id: int, user_id: int) -> list[str]:
+        return list(self.get_learned_skill_levels(guild_id, user_id).keys())
 
     def get_equipped_skills(self, guild_id: int, user_id: int) -> list[str]:
         from utils.pet_skills import PET_SKILLS
@@ -1260,8 +1277,19 @@ class PetStore:
             ).fetchall()
         return [str(r[0]) for r in rows if str(r[0]) in PET_SKILLS]
 
+    def get_equipped_skill_levels(self, guild_id: int, user_id: int) -> dict[str, int]:
+        learned = self.get_learned_skill_levels(guild_id, user_id)
+        equipped = self.get_equipped_skills(guild_id, user_id)
+        return {k: learned.get(k, 1) for k in equipped if k in learned}
+
     def learn_skill(self, guild_id: int, user_id: int, skill_key: str) -> tuple[bool, str]:
-        from utils.pet_skills import PET_SKILLS, available_skill_points
+        from utils.pet_adventure import ITEMS
+        from utils.pet_skills import (
+            JOB_FAMILY_LABELS,
+            PET_SKILLS,
+            available_skill_points,
+            is_skill_usable_for_job,
+        )
 
         sk = PET_SKILLS.get(skill_key)
         if sk is None:
@@ -1269,27 +1297,75 @@ class PetStore:
         pet = self.get(guild_id, user_id)
         if pet is None:
             return False, "先にペットを迎えてください。"
-        learned = self.get_learned_skills(guild_id, user_id)
+        learned = self.get_learned_skill_levels(guild_id, user_id)
         if skill_key in learned:
-            return False, f"{sk.emoji} **{sk.name}** はすでに習得済みです。"
+            return False, f"{sk.emoji} **{sk.name}** はすでに習得済みです（強化メニューからLvアップできます）。"
+        if sk.job_family:
+            jkey, _ = self.get_job(guild_id, user_id, species=pet.species)
+            if not is_skill_usable_for_job(sk, jkey):
+                fam_label = JOB_FAMILY_LABELS.get(sk.job_family, sk.job_family)
+                return False, f"{sk.emoji} **{sk.name}** は **{fam_label}** 専用スキルです。`/pet job` で対象ジョブに転職してください。"
+        if sk.required_book:
+            inv = self.get_inventory(guild_id, user_id)
+            if inv.get(sk.required_book, 0) < 1:
+                book_name = str(ITEMS.get(sk.required_book, {}).get("name", sk.required_book))
+                return False, f"📖 **{book_name}** を所持していません。ダンジョンボス撃破でドロップします！"
         rem_sp = available_skill_points(pet.level, learned)
         if rem_sp < sk.sp_cost:
             return False, f"スキルポイント（SP）が足りません（必要: **{sk.sp_cost} SP** / 残り: **{rem_sp} SP**）。"
         with self._lock:
             self._conn.execute(
-                "INSERT OR IGNORE INTO pet_skills_learned (guild_id, user_id, skill_key) VALUES (?, ?, ?)",
+                "INSERT OR IGNORE INTO pet_skills_learned (guild_id, user_id, skill_key, skill_level) VALUES (?, ?, ?, 1)",
                 (guild_id, user_id, skill_key),
             )
             self._conn.commit()
-        return True, f"✨ {sk.emoji} **{sk.name}** を習得しました！（消費 {sk.sp_cost} SP）"
+        return True, f"✨ {sk.emoji} **{sk.name}（Lv.1）** を習得しました！（消費 {sk.sp_cost} SP）"
 
-    def toggle_equip_skill(self, guild_id: int, user_id: int, skill_key: str) -> tuple[bool, str]:
-        from utils.pet_skills import MAX_EQUIP_SKILLS, PET_SKILLS
+    def upgrade_skill(self, guild_id: int, user_id: int, skill_key: str) -> tuple[bool, str]:
+        from utils.pet_skills import (
+            MAX_SKILL_LEVEL,
+            PET_SKILLS,
+            available_skill_points,
+            format_skill_effect,
+        )
 
         sk = PET_SKILLS.get(skill_key)
         if sk is None:
             return False, "そのスキルは存在しません。"
-        learned = self.get_learned_skills(guild_id, user_id)
+        pet = self.get(guild_id, user_id)
+        if pet is None:
+            return False, "先にペットを迎えてください。"
+        learned = self.get_learned_skill_levels(guild_id, user_id)
+        cur_lv = learned.get(skill_key)
+        if cur_lv is None:
+            return False, f"{sk.emoji} **{sk.name}** をまだ習得していません。"
+        if cur_lv >= MAX_SKILL_LEVEL:
+            return False, f"{sk.emoji} **{sk.name}** はすでに最大レベル（Lv.{MAX_SKILL_LEVEL}）です！"
+        rem_sp = available_skill_points(pet.level, learned)
+        if rem_sp < sk.upgrade_sp_cost:
+            return False, f"強化に必要なSPが足りません（必要: **{sk.upgrade_sp_cost} SP** / 残り: **{rem_sp} SP**）。"
+        new_lv = cur_lv + 1
+        with self._lock:
+            self._conn.execute(
+                "UPDATE pet_skills_learned SET skill_level = ? WHERE guild_id = ? AND user_id = ? AND skill_key = ?",
+                (new_lv, guild_id, user_id, skill_key),
+            )
+            self._conn.commit()
+        eff = format_skill_effect(sk, new_lv)
+        return True, f"⬆️ {sk.emoji} **{sk.name}** を **Lv.{cur_lv} → Lv.{new_lv}** に強化しました！（消費 {sk.upgrade_sp_cost} SP）\n└ 効果: {eff}"
+
+    def toggle_equip_skill(self, guild_id: int, user_id: int, skill_key: str) -> tuple[bool, str]:
+        from utils.pet_skills import (
+            JOB_FAMILY_LABELS,
+            MAX_EQUIP_SKILLS,
+            PET_SKILLS,
+            is_skill_usable_for_job,
+        )
+
+        sk = PET_SKILLS.get(skill_key)
+        if sk is None:
+            return False, "そのスキルは存在しません。"
+        learned = self.get_learned_skill_levels(guild_id, user_id)
         if skill_key not in learned:
             return False, f"{sk.emoji} **{sk.name}** をまだ習得していません。"
         equipped = self.get_equipped_skills(guild_id, user_id)
@@ -1297,10 +1373,17 @@ class PetStore:
             new_eq = [k for k in equipped if k != skill_key]
             msg = f"↩️ {sk.emoji} **{sk.name}** を装備から外しました。"
         else:
+            if sk.job_family:
+                pet = self.get(guild_id, user_id)
+                jkey, _ = self.get_job(guild_id, user_id, species=pet.species if pet else "dog")
+                if not is_skill_usable_for_job(sk, jkey):
+                    fam_label = JOB_FAMILY_LABELS.get(sk.job_family, sk.job_family)
+                    return False, f"{sk.emoji} **{sk.name}** は **{fam_label}** 専用のため、現在のジョブでは装備できません。"
             if len(equipped) >= MAX_EQUIP_SKILLS:
                 return False, f"スキル装備枠（最大 **{MAX_EQUIP_SKILLS}枠**）がいっぱいです。先にどれかを外してください。"
             new_eq = equipped + [skill_key]
-            msg = f"⚡ {sk.emoji} **{sk.name}** をスキル枠（{len(new_eq)}/{MAX_EQUIP_SKILLS}）に装備しました！"
+            lv = learned.get(skill_key, 1)
+            msg = f"⚡ {sk.emoji} **{sk.name} Lv.{lv}** をスキル枠（{len(new_eq)}/{MAX_EQUIP_SKILLS}）に装備しました！"
         with self._lock:
             self._conn.execute(
                 "DELETE FROM pet_skills_equipped WHERE guild_id = ? AND user_id = ?",
@@ -1315,7 +1398,7 @@ class PetStore:
         return True, msg
 
     def reset_skills(self, guild_id: int, user_id: int) -> int:
-        learned = self.get_learned_skills(guild_id, user_id)
+        learned = self.get_learned_skill_levels(guild_id, user_id)
         if not learned:
             return 0
         with self._lock:

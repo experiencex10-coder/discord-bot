@@ -121,6 +121,14 @@ class RpgPartyMember:
     pending_action: tuple[str, str] | None = None
     guarding: bool = False
     total_damage: int = 0
+    # 特殊効果スキル
+    barrier: int = 0
+    lifesteal_rate: float = 0.0
+    regen_ratio: float = 0.0
+    reflect_rate: float = 0.0
+    poison_chance: float = 0.0
+    burn_chance: float = 0.0
+    stun_chance: float = 0.0
 
     @property
     def alive(self) -> bool:
@@ -145,10 +153,13 @@ def build_party_member(
     equip_key: str | None = None,
     job_key: str | None = None,
     job_level: int = 1,
+    equipped_skills: dict[str, int] | list[str] | None = None,
 ) -> RpgPartyMember:
     jkey = job_key if job_key in RPG_JOBS else SPECIES_DEFAULT_JOB.get(pet.species, "hero")
     job = RPG_JOBS[jkey]
-    stats = compute_combat_stats(pet, equipped_key=equip_key, job_key=jkey, job_level=job_level)
+    stats = compute_combat_stats(
+        pet, equipped_key=equip_key, job_key=jkey, job_level=job_level, equipped_skills=equipped_skills
+    )
     max_hp = int(round((stats.max_hp * 2.1 + pet.level * 2.4) * float(job["hp_mult"])))
     max_mp = int(round(int(job["mp_base"]) + pet.level * 1.4))
     atk = int(round((stats.atk * 2.8 + pet.level * 1.8) * float(job["atk_mult"])))
@@ -169,6 +180,13 @@ def build_party_member(
         defense=defense,
         crit_rate=stats.crit_rate,
         supplies=supplies,
+        barrier=int(round(max_hp * stats.barrier_ratio)),
+        lifesteal_rate=stats.lifesteal_rate,
+        regen_ratio=stats.regen_ratio,
+        reflect_rate=stats.reflect_rate,
+        poison_chance=stats.poison_chance,
+        burn_chance=stats.burn_chance,
+        stun_chance=stats.stun_chance,
     )
 
 
@@ -199,6 +217,10 @@ class RpgBattleSession:
     selected_cmd: int = 0
     buff_atk_turns: int = 0
     buff_def_turns: int = 0
+    boss_poison_turns: int = 0
+    boss_burn_turns: int = 0
+    boss_stunned: bool = False
+    boss_stun_cd: int = 0
     last_messages: tuple[str, str] = ("", "")
     created_at: float = field(default_factory=time.time)
     message_id: int | None = None
@@ -234,6 +256,25 @@ class RpgBattleSession:
                 if sp["kind"] == "dmg" and m.mp >= int(sp["mp"]):
                     return ("magic", str(sp["key"]))
         return ("attack", "")
+
+    def _apply_boss_hit_effects(self, m: RpgPartyMember, dmg: int) -> str:
+        notes: list[str] = []
+        if m.lifesteal_rate > 0 and dmg > 0 and m.alive:
+            drain = max(10, int(round(dmg * m.lifesteal_rate)))
+            m.hp = min(m.max_hp, m.hp + drain)
+            notes.append(f"吸血+{drain}")
+        if self.boss_hp > 0:
+            if m.poison_chance > 0 and self.boss_poison_turns <= 0 and random.random() < m.poison_chance:
+                self.boss_poison_turns = 3
+                notes.append("猛毒")
+            if m.burn_chance > 0 and self.boss_burn_turns <= 0 and random.random() < m.burn_chance:
+                self.boss_burn_turns = 3
+                notes.append("火傷")
+            if m.stun_chance > 0 and not self.boss_stunned and self.boss_stun_cd <= 0 and random.random() < m.stun_chance * 0.7:
+                self.boss_stunned = True
+                self.boss_stun_cd = 3
+                notes.append("スタン")
+        return f"（{' / '.join(notes)}）" if notes else ""
 
     def resolve_turn(self) -> TurnOutcome:
         self.turn += 1
@@ -283,7 +324,8 @@ class RpgBattleSession:
                     top_dmg = dmg
                     top_attacker_idx = idx
                 tag = "かいしんの いちげき！ " if crit else ""
-                line = f"{m.pet_name} の こうげき！ {tag}{dmg:,} ダメージ！"
+                fx = self._apply_boss_hit_effects(m, dmg)
+                line = f"{m.pet_name} の こうげき！ {tag}{dmg:,} ダメージ！{fx}"
                 log_lines.append(line)
                 last_hero_line = line
 
@@ -315,7 +357,8 @@ class RpgBattleSession:
                         if dmg > top_dmg:
                             top_dmg = dmg
                             top_attacker_idx = idx
-                        line = f"{m.pet_name} の『{sp_name}』！ {dmg:,} の大ダメージ！"
+                        fx = self._apply_boss_hit_effects(m, dmg)
+                        line = f"{m.pet_name} の『{sp_name}』！ {dmg:,} の大ダメージ！{fx}"
                     elif sp_kind == "heal_self":
                         used_heal_or_buff = True
                         heal = max(30, int(round(m.max_hp * float(sp["power"]))))
@@ -385,14 +428,19 @@ class RpgBattleSession:
                 phase=self.phase,
             )
 
-        # 2. ボスの反撃
+        # 2. ボスの反撃（スタン中は行動不能／火傷で火力低下／バリア吸収＆反射対応）
         skill_name, mult, is_aoe = random.choice(BOSS_SKILLS)
-        boss_atk = int(boss["atk"])
+        boss_atk = int(round(int(boss["atk"]) * (0.85 if self.boss_burn_turns > 0 else 1.0)))
         alive_members = [m for m in self.party if m.alive]
         boss_line = ""
-        if alive_members:
+        if self.boss_stunned:
+            self.boss_stunned = False
+            boss_line = f"{boss['name']} は スタンして うごけない！"
+            log_lines.append(boss_line)
+        elif alive_members:
             targets = alive_members if is_aoe else [random.choice(alive_members)]
             damages: list[int] = []
+            reflected_total = 0
             for t in targets:
                 raw = boss_atk * mult * random.uniform(0.88, 1.15) - t.defense * 0.28
                 if self.buff_def_turns > 0:
@@ -400,16 +448,60 @@ class RpgBattleSession:
                 if t.guarding:
                     raw *= 0.50
                 dmg = max(10, int(round(raw)))
-                t.hp = max(0, t.hp - dmg)
+                hp_dmg = dmg
+                if t.barrier > 0:
+                    ab = min(t.barrier, hp_dmg)
+                    t.barrier -= ab
+                    hp_dmg -= ab
+                t.hp = max(0, t.hp - hp_dmg)
                 damages.append(dmg)
+                if t.reflect_rate > 0 and dmg > 0 and self.boss_hp > 0:
+                    ref = max(8, int(round(dmg * t.reflect_rate)))
+                    self.boss_hp = max(0, self.boss_hp - ref)
+                    t.total_damage += ref
+                    reflected_total += ref
+            ref_tag = f"（反射 {reflected_total}）" if reflected_total > 0 else ""
             if is_aoe and len(targets) > 1:
                 avg_d = sum(damages) // len(damages)
-                boss_line = f"{boss['name']} の『{skill_name}』！ 全員に 約{avg_d} ダメージ！"
+                boss_line = f"{boss['name']} の『{skill_name}』！ 全員に 約{avg_d} ダメージ！{ref_tag}"
             else:
                 t0 = targets[0]
                 ko = " （戦闘不能！）" if not t0.alive else ""
-                boss_line = f"{boss['name']} の『{skill_name}』！ {t0.pet_name} に {damages[0]} ダメージ！{ko}"
+                boss_line = f"{boss['name']} の『{skill_name}』！ {t0.pet_name} に {damages[0]} ダメージ！{ko}{ref_tag}"
             log_lines.append(boss_line)
+
+        # ターン終了時：リジェネ＆ボスの毒・火傷
+        if self.boss_stun_cd > 0:
+            self.boss_stun_cd -= 1
+        for m in self.party:
+            if m.alive and m.regen_ratio > 0 and m.hp < m.max_hp:
+                rh = max(12, int(round(m.max_hp * m.regen_ratio)))
+                m.hp = min(m.max_hp, m.hp + rh)
+        if self.boss_hp > 0 and self.boss_poison_turns > 0:
+            self.boss_poison_turns -= 1
+            pd = max(25, int(round(self.boss_max_hp * 0.03)))
+            self.boss_hp = max(0, self.boss_hp - pd)
+            log_lines.append(f"猛毒ダメージ！ {boss['name']} に {pd:,} ダメージ！")
+        if self.boss_hp > 0 and self.boss_burn_turns > 0:
+            self.boss_burn_turns -= 1
+            bd = max(20, int(round(self.boss_max_hp * 0.025)))
+            self.boss_hp = max(0, self.boss_hp - bd)
+            log_lines.append(f"火傷ダメージ！ {boss['name']} に {bd:,} ダメージ！")
+
+        if self.boss_hp <= 0:
+            self.phase = "victory"
+            msg1 = boss_line or last_hero_line or f"{boss['name']} に とどめを さした！"
+            msg2 = f"✨ {boss['name']} を たおした！ 勝利報酬を獲得！"
+            self.last_messages = (msg1, msg2)
+            return TurnOutcome(
+                messages=self.last_messages,
+                log_lines=log_lines,
+                boss_hp_before=boss_hp_before,
+                boss_hp_after=0,
+                total_player_dmg=total_player_dmg,
+                top_attacker_idx=top_attacker_idx,
+                phase=self.phase,
+            )
 
         if self.buff_atk_turns > 0:
             self.buff_atk_turns -= 1

@@ -825,70 +825,142 @@ class CraftSelectView(discord.ui.View):
 
 
 class PetSkillView(discord.ui.View):
-    """スキル習得（SP消費）・スキル装備/解除（最大3枠）・SPリセット用UI。"""
+    """スキル習得（SP消費）・スキルLv強化（最大Lv.5）・ジョブ専用・秘伝書・装備/解除（最大3枠）UI。"""
 
-    def __init__(self, cog: PetCog, guild_id: int, owner_id: int, pet: Pet) -> None:
+    def __init__(
+        self,
+        cog: PetCog,
+        guild_id: int,
+        owner_id: int,
+        pet: Pet,
+        category: str = "general",
+    ) -> None:
         super().__init__(timeout=300)
         self.cog = cog
         self.guild_id = guild_id
         self.owner_id = owner_id
         self.pet = pet
+        self.category = category if category in ("general", "job", "book") else "general"
 
-        from utils.pet_skills import PET_SKILLS, available_skill_points
+        from utils.pet_skills import (
+            JOB_FAMILY_LABELS,
+            MAX_SKILL_LEVEL,
+            PET_SKILLS,
+            available_skill_points,
+            format_skill_effect,
+            is_skill_usable_for_job,
+        )
 
-        learned = cog.store.get_learned_skills(guild_id, owner_id)
+        learned = cog.store.get_learned_skill_levels(guild_id, owner_id)
         equipped = cog.store.get_equipped_skills(guild_id, owner_id)
+        jkey, _ = cog.store.get_job(guild_id, owner_id, species=pet.species)
+        inv = cog.store.get_inventory(guild_id, owner_id)
         rem_sp = available_skill_points(pet.level, learned)
 
-        # Row 0: 未習得スキルを習得するセレクト
-        learn_opts = [
-            discord.SelectOption(
-                label=f"{sk.name}（{sk.sp_cost}SP）" + (" [習得可]" if rem_sp >= sk.sp_cost else " [SP不足]"),
-                value=k,
-                emoji=sk.emoji,
-                description=sk.desc[:100],
-            )
-            for k, sk in PET_SKILLS.items()
-            if k not in learned
-        ]
-        if learn_opts:
-            learn_sel = discord.ui.Select(
-                placeholder=f"📘 スキルを習得する（残り {rem_sp} SP）",
-                options=learn_opts[:25],
+        # Row 0: カテゴリ切替ボタン＋SPリセット
+        for cat_key, label, emo in (
+            ("general", "汎用スキル", "📘"),
+            ("job", "ジョブ専用", "🎖️"),
+            ("book", "秘伝スキル書", "📖"),
+        ):
+            btn = discord.ui.Button(
+                label=label,
+                emoji=emo,
+                style=discord.ButtonStyle.primary if self.category == cat_key else discord.ButtonStyle.secondary,
                 row=0,
             )
-            learn_sel.callback = self._on_learn
-            self.add_item(learn_sel)
+            btn.callback = self._make_tab_cb(cat_key)  # type: ignore[method-assign]
+            self.add_item(btn)
 
-        # Row 1: 習得済みスキルを装備/解除するセレクト
-        if learned:
-            eq_opts = [
-                discord.SelectOption(
-                    label=f"{PET_SKILLS[k].name} [{'装備中→外す' if k in equipped else '未装備→装備'}]",
-                    value=k,
-                    emoji=PET_SKILLS[k].emoji,
-                    description=PET_SKILLS[k].desc[:100],
-                )
-                for k in learned
-            ]
-            eq_sel = discord.ui.Select(
-                placeholder="⚡ 習得済みスキルの装備 / 解除（最大3枠）",
-                options=eq_opts[:25],
-                row=1,
-            )
-            eq_sel.callback = self._on_toggle_equip
-            self.add_item(eq_sel)
-
-        # Row 2: SPリセットボタン
         reset_btn = discord.ui.Button(
-            label="スキルをリセット（SP全返却）",
-            style=discord.ButtonStyle.secondary,
+            label="リセット",
+            style=discord.ButtonStyle.danger,
             emoji="🔄",
             disabled=(len(learned) == 0),
-            row=2,
+            row=0,
         )
         reset_btn.callback = self._on_reset
         self.add_item(reset_btn)
+
+        # Row 1: 現在カテゴリの「習得 / Lv強化」セレクト
+        cat_skills = [(k, sk) for k, sk in PET_SKILLS.items() if sk.category == self.category]
+        act_opts: list[discord.SelectOption] = []
+        for k, sk in cat_skills:
+            if k in learned:
+                lv = learned[k]
+                if lv >= MAX_SKILL_LEVEL:
+                    act_opts.append(
+                        discord.SelectOption(
+                            label=f"【MAX】{sk.name} Lv.{lv}"[:100],
+                            value=f"up:{k}",
+                            emoji=sk.emoji,
+                            description=format_skill_effect(sk, lv)[:100],
+                        )
+                    )
+                else:
+                    tag = f"Lv.{lv}→{lv + 1}（{sk.upgrade_sp_cost}SP）"
+                    ok_tag = "強化可" if rem_sp >= sk.upgrade_sp_cost else "SP不足"
+                    act_opts.append(
+                        discord.SelectOption(
+                            label=f"⬆️ {sk.name} {tag} [{ok_tag}]"[:100],
+                            value=f"up:{k}",
+                            emoji=sk.emoji,
+                            description=f"次Lv効果: {format_skill_effect(sk, lv + 1)}"[:100],
+                        )
+                    )
+            else:
+                lock_reason = ""
+                if sk.job_family and not is_skill_usable_for_job(sk, jkey):
+                    lock_reason = f"{JOB_FAMILY_LABELS.get(sk.job_family, '')}限定"
+                elif sk.required_book and inv.get(sk.required_book, 0) < 1:
+                    lock_reason = "秘伝書未所持"
+                elif rem_sp < sk.sp_cost:
+                    lock_reason = "SP不足"
+                status = f"[{lock_reason}]" if lock_reason else "[習得可]"
+                act_opts.append(
+                    discord.SelectOption(
+                        label=f"📘 {sk.name}（{sk.sp_cost}SP）{status}"[:100],
+                        value=f"learn:{k}",
+                        emoji=sk.emoji,
+                        description=sk.desc[:100],
+                    )
+                )
+        if act_opts:
+            act_sel = discord.ui.Select(
+                placeholder=f"📘 習得 / ⬆️ Lv強化するスキルを選択（残り {rem_sp} SP）",
+                options=act_opts[:25],
+                row=1,
+            )
+            act_sel.callback = self._on_learn_or_upgrade
+            self.add_item(act_sel)
+
+        # Row 2: 習得済みスキルの装備 / 解除（最大3枠）
+        if learned:
+            eq_opts: list[discord.SelectOption] = []
+            for k, lv in learned.items():
+                sk = PET_SKILLS[k]
+                usable = is_skill_usable_for_job(sk, jkey)
+                if k in equipped:
+                    st = "装備中→外す"
+                elif not usable:
+                    st = "他ジョブ専用"
+                else:
+                    st = "未装備→装備"
+                eq_opts.append(
+                    discord.SelectOption(
+                        label=f"{sk.name} Lv.{lv} [{st}]"[:100],
+                        value=k,
+                        emoji=sk.emoji,
+                        description=format_skill_effect(sk, lv)[:100],
+                    )
+                )
+            eq_sel = discord.ui.Select(
+                placeholder="⚡ 習得済みスキルの装備 / 解除（最大3枠）",
+                options=eq_opts[:25],
+                row=2,
+            )
+            eq_sel.callback = self._on_toggle_equip
+            self.add_item(eq_sel)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.owner_id:
@@ -906,27 +978,39 @@ class PetSkillView(discord.ui.View):
         except discord.HTTPException:
             pass
 
-    async def _refresh(self, interaction: discord.Interaction, notice: str) -> None:
+    def _make_tab_cb(self, cat_key: str):
+        async def _cb(interaction: discord.Interaction) -> None:
+            self.category = cat_key
+            await self._refresh(interaction, None)
+        return _cb
+
+    async def _refresh(self, interaction: discord.Interaction, notice: str | None) -> None:
         pet = self.cog.store.get(self.guild_id, self.owner_id) or self.pet
-        embed = self.cog._build_skill_embed(self.guild_id, self.owner_id, pet, notice=notice)
+        embed = self.cog._build_skill_embed(
+            self.guild_id, self.owner_id, pet, category=self.category, notice=notice
+        )
         await interaction.response.edit_message(
             embed=embed,
-            view=PetSkillView(self.cog, self.guild_id, self.owner_id, pet),
+            view=PetSkillView(self.cog, self.guild_id, self.owner_id, pet, category=self.category),
         )
 
-    async def _on_learn(self, interaction: discord.Interaction) -> None:
-        key = interaction.data["values"][0]  # type: ignore[index]
-        _ok, msg = self.cog.store.learn_skill(self.guild_id, self.owner_id, key)
+    async def _on_learn_or_upgrade(self, interaction: discord.Interaction) -> None:
+        raw = str(interaction.data["values"][0])  # type: ignore[index]
+        if raw.startswith("up:"):
+            _ok, msg = self.cog.store.upgrade_skill(self.guild_id, self.owner_id, raw[3:])
+        else:
+            key = raw[6:] if raw.startswith("learn:") else raw
+            _ok, msg = self.cog.store.learn_skill(self.guild_id, self.owner_id, key)
         await self._refresh(interaction, msg)
 
     async def _on_toggle_equip(self, interaction: discord.Interaction) -> None:
-        key = interaction.data["values"][0]  # type: ignore[index]
+        key = str(interaction.data["values"][0])  # type: ignore[index]
         _ok, msg = self.cog.store.toggle_equip_skill(self.guild_id, self.owner_id, key)
         await self._refresh(interaction, msg)
 
     async def _on_reset(self, interaction: discord.Interaction) -> None:
         cnt = self.cog.store.reset_skills(self.guild_id, self.owner_id)
-        await self._refresh(interaction, f"🔄 習得済みスキル（{cnt}個）をリセットし、SPをすべて返却しました！")
+        await self._refresh(interaction, f"🔄 習得済みスキル（{cnt}個）をリセットし、強化分を含むSPをすべて返却しました！（所持スキル書はそのまま残ります）")
 
 
 class PetJobView(discord.ui.View):
@@ -2086,6 +2170,8 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         result = simulate_pvp_battle(
             pet_a, pet_b, equip_a=eq_a, equip_b=eq_b,
             job_a=job_a, job_lv_a=jlv_a, job_b=job_b, job_lv_b=jlv_b,
+            equipped_skills_a=self.store.get_equipped_skill_levels(guild.id, challenger.id),
+            equipped_skills_b=self.store.get_equipped_skill_levels(guild.id, opponent.id),
         )
         winner_member = challenger if result.winner_id == challenger.id else opponent
         loser_member = opponent if result.winner_id == challenger.id else challenger
@@ -2188,6 +2274,8 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             job_lv_a=job_level_progress(jxp_a)[0],
             job_b=job_b,
             job_lv_b=job_level_progress(jxp_b)[0],
+            equipped_skills_a=self.store.get_equipped_skill_levels(guild.id, challenger.id),
+            equipped_skills_b=self.store.get_equipped_skill_levels(guild.id, opponent.id),
         )
         await interaction.response.edit_message(
             content=f"{challenger.mention} vs {opponent.mention}",
@@ -2346,12 +2434,12 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         sa = compute_combat_stats(
             pet_a,
             self.store.get_equipped(guild.id, challenger.id),
-            equipped_skills=self.store.get_equipped_skills(guild.id, challenger.id),
+            equipped_skills=self.store.get_equipped_skill_levels(guild.id, challenger.id),
         )
         sb = compute_combat_stats(
             pet_b,
             self.store.get_equipped(guild.id, opponent.id),
-            equipped_skills=self.store.get_equipped_skills(guild.id, opponent.id),
+            equipped_skills=self.store.get_equipped_skill_levels(guild.id, opponent.id),
         )
         bt_note = "\n🔥 **バトルタイム開催中！** 報酬UP＆クールダウン半減！" if bt else ""
         embed = discord.Embed(
@@ -2424,6 +2512,7 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             battle_time=bt,
             job_key=jkey,
             job_level=job_level_progress(jxp)[0],
+            equipped_skills=self.store.get_equipped_skill_levels(guild.id, member.id),
         )
         await interaction.response.send_message(
             embed=_dungeon_explore_embed(session),
@@ -2682,40 +2771,92 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         view = PetSkillView(self, guild.id, member.id, pet)
         await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
 
-    def _build_skill_embed(self, guild_id: int, user_id: int, pet: Pet, notice: str | None = None) -> discord.Embed:
-        from utils.pet_skills import MAX_EQUIP_SKILLS, PET_SKILLS, available_skill_points, total_skill_points
+    def _build_skill_embed(
+        self,
+        guild_id: int,
+        user_id: int,
+        pet: Pet,
+        category: str = "general",
+        notice: str | None = None,
+    ) -> discord.Embed:
+        from utils.pet_skills import (
+            JOB_FAMILY_LABELS,
+            MAX_EQUIP_SKILLS,
+            MAX_SKILL_LEVEL,
+            PET_SKILLS,
+            SKILL_CATEGORY_LABELS,
+            available_skill_points,
+            format_skill_effect,
+            is_skill_usable_for_job,
+            job_family_for,
+            total_skill_points,
+        )
 
-        learned = self.store.get_learned_skills(guild_id, user_id)
+        learned = self.store.get_learned_skill_levels(guild_id, user_id)
         equipped = self.store.get_equipped_skills(guild_id, user_id)
+        jkey, _ = self.store.get_job(guild_id, user_id, species=pet.species)
+        jinfo = get_job_info(jkey)
+        fam = job_family_for(jkey)
+        inv = self.store.get_inventory(guild_id, user_id)
         tot_sp = total_skill_points(pet.level)
         rem_sp = available_skill_points(pet.level, learned)
 
-        eq_lines = [
-            f"`枠{i}` {PET_SKILLS[k].emoji} **{PET_SKILLS[k].name}** — {PET_SKILLS[k].desc}"
-            for i, k in enumerate(equipped, 1)
-        ] or ["まだスキルが装備されていません（習得後、下のメニューから最大3枠まで装備できます）"]
+        eq_lines: list[str] = []
+        for i, k in enumerate(equipped, 1):
+            sk = PET_SKILLS[k]
+            lv = learned.get(k, 1)
+            warn = " ⚠️(現ジョブ対象外)" if not is_skill_usable_for_job(sk, jkey) else ""
+            eq_lines.append(f"`枠{i}` {sk.emoji} **{sk.name} Lv.{lv}**{warn} — {format_skill_effect(sk, lv)}")
+        if not eq_lines:
+            eq_lines = ["まだスキルが装備されていません（習得後、下のメニューから最大3枠まで装備できます）"]
 
-        all_lines = []
+        cat_lines: list[str] = []
         for k, sk in PET_SKILLS.items():
-            tag = "⚡装備中" if k in equipped else ("✅習得済" if k in learned else f"📘{sk.sp_cost}SP")
-            kind = "必殺" if sk.kind == "active" else "常時"
-            all_lines.append(f"`[{tag}]` {sk.emoji} **{sk.name}**（{kind}）— {sk.desc}")
+            if sk.category != category:
+                continue
+            if k in learned:
+                lv = learned[k]
+                tag = f"⚡Lv.{lv}" if k in equipped else f"✅Lv.{lv}"
+                up_info = "MAX" if lv >= MAX_SKILL_LEVEL else f"強化{sk.upgrade_sp_cost}SP"
+                cat_lines.append(f"`[{tag}|{up_info}]` {sk.emoji} **{sk.name}** — {format_skill_effect(sk, lv)}")
+            else:
+                req = ""
+                if sk.job_family:
+                    req = f"/{JOB_FAMILY_LABELS.get(sk.job_family, '')}"
+                elif sk.required_book:
+                    has_b = inv.get(sk.required_book, 0) > 0
+                    bname = str(ITEMS.get(sk.required_book, {}).get("name", sk.required_book))
+                    req = f"/{'📖所持' if has_b else '🔒' + bname}"
+                cat_lines.append(f"`[未|{sk.sp_cost}SP{req}]` {sk.emoji} **{sk.name}** — {sk.desc}")
+
+        owned_books = [
+            f"📖{ITEMS[k]['name']}×{qty}"
+            for k, qty in inv.items()
+            if qty > 0 and k in ITEMS and ITEMS[k].get("kind") == "skill_book"
+        ]
+        book_line = " / ".join(owned_books) if owned_books else "なし（ダンジョンボス撃破でドロップ！）"
+        cat_title = SKILL_CATEGORY_LABELS.get(category, "📘 汎用スキル")
 
         header = f"{notice}\n\n" if notice else ""
         embed = discord.Embed(
-            title=f"📘 {pet.name} のスキル習得＆装備（残りSP: {rem_sp} / 総SP: {tot_sp}）",
+            title=f"📘 {pet.name} のスキル習得・Lv強化＆装備（残りSP: {rem_sp} / 総SP: {tot_sp}）",
             description=(
-                f"{header}ペットのレベルに応じてスキルポイント（SP）が増えます（Lv.2ごとに+1SP）。\n"
-                f"習得したスキルから **最大 {MAX_EQUIP_SKILLS}枠** まで装備してバトルへ持ち込めます！"
+                f"{header}現在ジョブ: {jinfo['emoji']} **{jinfo['name']}**（{JOB_FAMILY_LABELS.get(fam, '')}）\n"
+                f"所持スキル書: {book_line}\n"
+                f"習得スキルは **最大 Lv.{MAX_SKILL_LEVEL}（効果2倍）** まで強化でき、**最大 {MAX_EQUIP_SKILLS}枠** 装備できます！"
             ),
             color=0x5DADE2,
         )
         embed.add_field(
             name=f"⚡ 装備中スキル（{len(equipped)} / {MAX_EQUIP_SKILLS}枠）",
-            value="\n".join(eq_lines),
+            value="\n".join(eq_lines)[:1024],
             inline=False,
         )
-        embed.add_field(name="📖 スキル一覧（全12種）", value="\n".join(all_lines), inline=False)
+        embed.add_field(
+            name=f"{cat_title}（全{len(cat_lines)}種）",
+            value="\n".join(cat_lines)[:1024] or "なし",
+            inline=False,
+        )
         return embed
 
     @app_commands.command(name="job", description="ペットのジョブ確認・変更・上級ジョブへの転職を行います")
@@ -3263,7 +3404,7 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             equipped,
             job_key=jkey,
             job_level=jlv,
-            equipped_skills=self.store.get_equipped_skills(guild.id, target.id),
+            equipped_skills=self.store.get_equipped_skill_levels(guild.id, target.id),
         )
         rec = self.store.get_record(guild.id, target.id)
         embed = discord.Embed(
@@ -3371,7 +3512,11 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
 
         equip = self.store.get_equipped(guild.id, member.id)
         jkey, jxp = self.store.get_job(guild.id, member.id, species=pet.species)
-        pm = build_party_member(member.id, member.display_name, pet, equip_key=equip, job_key=jkey, job_level=job_level_progress(jxp)[0])
+        pm = build_party_member(
+            member.id, member.display_name, pet,
+            equip_key=equip, job_key=jkey, job_level=job_level_progress(jxp)[0],
+            equipped_skills=self.store.get_equipped_skill_levels(guild.id, member.id),
+        )
         session.party.append(pm)
         session.last_messages = (
             f"{pm.pet_name}（{pm.job_name} / Lv.{pm.level}）が パーティに くわわった！",
@@ -3405,7 +3550,11 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         if pet is None:
             return
         equip = self.store.get_equipped(guild.id, member.id)
-        rebuilt = build_party_member(member.id, member.display_name, pet, equip_key=equip, job_key=job_key)
+        rebuilt = build_party_member(
+            member.id, member.display_name, pet,
+            equip_key=equip, job_key=job_key,
+            equipped_skills=self.store.get_equipped_skill_levels(guild.id, member.id),
+        )
         idx = session.party.index(existing)
         session.party[idx] = rebuilt
         session.last_messages = (
@@ -3618,6 +3767,7 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             equip_key=equip,
             job_key=job.value if job else saved_jkey,
             job_level=job_level_progress(saved_jxp)[0],
+            equipped_skills=self.store.get_equipped_skill_levels(guild.id, member.id),
         )
         intro = boss_info["intro"]
         session = RpgBattleSession(
@@ -3685,6 +3835,7 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             equip_key=equip,
             job_key=job.value if job else saved_jkey,
             job_level=job_level_progress(saved_jxp)[0],
+            equipped_skills=self.store.get_equipped_skill_levels(guild.id, member.id),
         )
         session = RpgBattleSession(
             guild_id=guild.id,

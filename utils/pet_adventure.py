@@ -403,6 +403,43 @@ ITEMS: dict[str, dict] = {
         "crit": 0.10,
         "desc": "お正月限定装備：HP+135 / 攻撃+32 / 防御+26 / 会心+10%",
     },
+    # ダンジョン限定「スキル書」（所持していると /pet skill で秘伝スキルを習得可能）
+    "book_vampire": {
+        "name": "吸血の秘伝書",
+        "emoji": "📖",
+        "kind": "skill_book",
+        "desc": "【秘伝スキル解放】🩸 紅月の吸血牙（与ダメのHP吸収）を /pet skill で習得可能",
+    },
+    "book_aegis": {
+        "name": "絶対障壁の秘伝書",
+        "emoji": "📖",
+        "kind": "skill_book",
+        "desc": "【秘伝スキル解放】🔰 古代の星盾バリア（開幕ダメージ吸収障壁）を /pet skill で習得可能",
+    },
+    "book_venom": {
+        "name": "猛毒の秘伝書",
+        "emoji": "📖",
+        "kind": "skill_book",
+        "desc": "【秘伝スキル解放】☠️ 紫煙の猛毒刃（猛毒付与＆毎T継続ダメ）を /pet skill で習得可能",
+    },
+    "book_paralysis": {
+        "name": "雷霆麻痺の秘伝書",
+        "emoji": "📖",
+        "kind": "skill_book",
+        "desc": "【秘伝スキル解放】⚡ 天罰の雷鎖（スタン付与＆会心UP）を /pet skill で習得可能",
+    },
+    "book_reflect": {
+        "name": "反射結界の秘伝書",
+        "emoji": "📖",
+        "kind": "skill_book",
+        "desc": "【秘伝スキル解放】🪞 月鏡の反射結界（被ダメ反射＆防御UP）を /pet skill で習得可能",
+    },
+    "book_genesis": {
+        "name": "創世神域の秘伝書",
+        "emoji": "📖",
+        "kind": "skill_book",
+        "desc": "【秘伝スキル解放】👑 創世の光輪・ジェネシスオーラ（全ステ+吸血+障壁+奥義）を習得可能",
+    },
 }
 
 DUNGEONS: dict[str, dict] = {
@@ -738,6 +775,15 @@ class CombatStats:
     support_skill_name: str = "聖光の癒やし・ルミエール"
     job_name: str = "勇者"
     equipped_skill_labels: str = "なし"
+    # 特殊効果スキル合算値
+    lifesteal_rate: float = 0.0
+    barrier_ratio: float = 0.0
+    regen_ratio: float = 0.0
+    reflect_rate: float = 0.0
+    poison_chance: float = 0.0
+    burn_chance: float = 0.0
+    stun_chance: float = 0.0
+    status_resist: float = 0.0
 
 
 def compute_combat_stats(
@@ -746,11 +792,11 @@ def compute_combat_stats(
     *,
     job_key: str | None = None,
     job_level: int = 1,
-    equipped_skills: list[str] | tuple[str, ...] | None = None,
+    equipped_skills: dict[str, int] | list[str] | tuple[str, ...] | None = None,
 ) -> CombatStats:
-    """ペットのレベル・進化段階・種族・ジョブ・愛着度・装備・装備スキルから戦闘ステータスを算出する。"""
+    """ペットのレベル・進化段階・種族・ジョブ・愛着度・装備・装備スキル（Lv反映）から戦闘ステータスを算出する。"""
     from utils.pet_jobs import ALL_JOBS, get_job_info
-    from utils.pet_skills import PET_SKILLS
+    from utils.pet_skills import PET_SKILLS, is_skill_usable_for_job, skill_level_mult
 
     spec = SPECIES_COMBAT.get(pet.species, SPECIES_COMBAT["dog"])
     lv = pet.level
@@ -788,22 +834,48 @@ def compute_combat_stats(
     skill_name = str(jinfo["skill_name"]) if jinfo else str(spec["skill_name"])
     skill_emoji = str(jinfo["emoji"]) if jinfo else str(spec["skill_emoji"])
     eq_skill_names: list[str] = []
+    lifesteal_rate = 0.0
+    barrier_ratio = 0.0
+    regen_ratio = 0.0
+    reflect_rate = 0.0
+    poison_chance = 0.0
+    burn_chance = 0.0
+    stun_chance = 0.0
+    status_resist = 0.0
+
     if equipped_skills:
+        skill_items = (
+            list(equipped_skills.items())
+            if isinstance(equipped_skills, dict)
+            else [(k, 1) for k in equipped_skills]
+        )
         hp_s, atk_s, def_s, spd_s = 1.0, 1.0, 1.0, 1.0
-        for sk_key in equipped_skills:
+        for sk_key, sk_lv in skill_items:
             sk = PET_SKILLS.get(sk_key)
             if sk is None:
                 continue
-            hp_s += sk.hp_mult
-            atk_s += sk.atk_mult
-            def_s += sk.def_mult
-            spd_s += sk.spd_mult
-            crit_rate += sk.crit_bonus
+            if sk.job_family and job_key and not is_skill_usable_for_job(sk, job_key):
+                continue
+            lm = skill_level_mult(sk_lv)
+            hp_s += sk.hp_mult * lm
+            atk_s += sk.atk_mult * lm
+            def_s += sk.def_mult * lm
+            spd_s += sk.spd_mult * lm
+            crit_rate += sk.crit_bonus * lm
+            lifesteal_rate += sk.lifesteal_rate * lm
+            barrier_ratio += sk.barrier_ratio * lm
+            regen_ratio += sk.regen_ratio * lm
+            reflect_rate += sk.reflect_rate * lm
+            poison_chance += sk.poison_chance * lm
+            burn_chance += sk.burn_chance * lm
+            stun_chance += sk.stun_chance * lm
+            status_resist += sk.status_resist * lm
             if sk.override_skill_name:
                 skill_name = sk.override_skill_name
             if sk.override_skill_emoji:
                 skill_emoji = sk.override_skill_emoji
-            eq_skill_names.append(f"{sk.emoji}{sk.name}")
+            lv_tag = f"Lv.{sk_lv}" if int(sk_lv) > 1 else ""
+            eq_skill_names.append(f"{sk.emoji}{sk.name}{lv_tag}")
         max_hp = int(round(max_hp * hp_s))
         atk = int(round(atk * atk_s))
         defense = int(round(defense * def_s))
@@ -814,7 +886,7 @@ def compute_combat_stats(
         atk=max(10, atk),
         defense=max(5, defense),
         spd=max(8, spd),
-        crit_rate=min(0.65, crit_rate),
+        crit_rate=min(0.68, crit_rate),
         skill_name=skill_name,
         skill_emoji=skill_emoji,
         stage_name=growth_stage(lv, pet.species),
@@ -822,6 +894,14 @@ def compute_combat_stats(
         support_skill_name=str(jinfo["support_skill"]) if jinfo else str(spec.get("support_skill", "聖光の癒やし・ルミエール")),
         job_name=str(jinfo["name"]) if jinfo else str(spec.get("job_name", "勇者")),
         equipped_skill_labels=" / ".join(eq_skill_names) if eq_skill_names else "なし",
+        lifesteal_rate=min(0.55, lifesteal_rate),
+        barrier_ratio=min(0.70, barrier_ratio),
+        regen_ratio=min(0.25, regen_ratio),
+        reflect_rate=min(0.55, reflect_rate),
+        poison_chance=min(0.85, poison_chance),
+        burn_chance=min(0.85, burn_chance),
+        stun_chance=min(0.50, stun_chance),
+        status_resist=min(0.90, status_resist),
     )
 
 
@@ -867,63 +947,130 @@ def simulate_pvp_battle(
     job_lv_a: int = 1,
     job_b: str | None = None,
     job_lv_b: int = 1,
+    equipped_skills_a: dict[str, int] | list[str] | None = None,
+    equipped_skills_b: dict[str, int] | list[str] | None = None,
 ) -> PvpBattleResult:
-    """2匹のペットによるターン制オートバトルを実行する。"""
-    sa = compute_combat_stats(pet_a, equip_a, job_key=job_a, job_level=job_lv_a)
-    sb = compute_combat_stats(pet_b, equip_b, job_key=job_b, job_level=job_lv_b)
-    hp_a = sa.max_hp
-    hp_b = sb.max_hp
+    """2匹のペットによるターン制オートバトルを実行する（吸血・バリア・状態異常・反射・リジェネ対応）。"""
+    sa = compute_combat_stats(pet_a, equip_a, job_key=job_a, job_level=job_lv_a, equipped_skills=equipped_skills_a)
+    sb = compute_combat_stats(pet_b, equip_b, job_key=job_b, job_level=job_lv_b, equipped_skills=equipped_skills_b)
+    hp = {"a": sa.max_hp, "b": sb.max_hp}
+    barrier = {
+        "a": int(round(sa.max_hp * sa.barrier_ratio)),
+        "b": int(round(sb.max_hp * sb.barrier_ratio)),
+    }
+    poison = {"a": 0, "b": 0}
+    burn = {"a": 0, "b": 0}
+    stun = {"a": False, "b": False}
+    stun_cd = {"a": 0, "b": 0}
     logs: list[str] = []
+
+    if barrier["a"] > 0:
+        logs.append(f"🔰 **{pet_a.name}** は開幕バリア（耐久 {barrier['a']}）を展開！")
+    if barrier["b"] > 0:
+        logs.append(f"🔰 **{pet_b.name}** は開幕バリア（耐久 {barrier['b']}）を展開！")
 
     turn = 0
     for turn in range(1, 16):
-        # 素早さに応じた確率先制（毎回完全固定にならず逆転要素を残す）
         if sa.spd * random.uniform(0.85, 1.15) >= sb.spd * random.uniform(0.85, 1.15):
-            order = [("a", pet_a, sa), ("b", pet_b, sb)]
+            order = [("a", "b", pet_a, pet_b, sa, sb), ("b", "a", pet_b, pet_a, sb, sa)]
         else:
-            order = [("b", pet_b, sb), ("a", pet_a, sa)]
+            order = [("b", "a", pet_b, pet_a, sb, sa), ("a", "b", pet_a, pet_b, sa, sb)]
 
-        for side, attacker, s_atk in order:
-            if hp_a <= 0 or hp_b <= 0:
+        for side, opp, attacker, defender, s_atk, s_def in order:
+            if hp["a"] <= 0 or hp["b"] <= 0:
                 break
-            defender = pet_b if side == "a" else pet_a
-            s_def = sb if side == "a" else sa
+            if stun[side]:
+                stun[side] = False
+                logs.append(f"T{turn}: ⚡ **{attacker.name}** はスタンして動けない！")
+                continue
 
             use_skill = (turn % 3 == 0) or (random.random() < 0.20)
             mult = 1.55 if use_skill else 1.0
-            dmg, is_crit = _calc_damage(s_atk.atk, s_def.defense, s_atk.crit_rate, multiplier=mult)
+            eff_atk = int(round(s_atk.atk * (0.82 if burn[side] > 0 else 1.0)))
+            dmg, is_crit = _calc_damage(eff_atk, s_def.defense, s_atk.crit_rate, multiplier=mult)
 
-            heal_note = ""
+            notes: list[str] = []
             if use_skill and s_atk.job_name in ("僧侶", "天界の大司教", "星詠みの賢者", "月光の騎士王"):
                 heal = max(12, int(round(s_atk.max_hp * 0.07)))
-                if side == "a":
-                    hp_a = min(sa.max_hp, hp_a + heal)
-                else:
-                    hp_b = min(sb.max_hp, hp_b + heal)
-                heal_note = f"（聖光回復+{heal}）"
+                hp[side] = min(s_atk.max_hp, hp[side] + heal)
+                notes.append(f"聖光回復+{heal}")
 
-            if side == "a":
-                hp_b = max(0, hp_b - dmg)
-                rem = hp_b
-            else:
-                hp_a = max(0, hp_a - dmg)
-                rem = hp_a
+            # バリア吸収
+            hp_dmg = dmg
+            if barrier[opp] > 0:
+                absorbed = min(barrier[opp], hp_dmg)
+                barrier[opp] -= absorbed
+                hp_dmg -= absorbed
+                notes.append(f"🔰障壁吸収-{absorbed}")
+            hp[opp] = max(0, hp[opp] - hp_dmg)
+
+            # 吸血
+            if s_atk.lifesteal_rate > 0 and dmg > 0:
+                drain = max(6, int(round(dmg * s_atk.lifesteal_rate)))
+                hp[side] = min(s_atk.max_hp, hp[side] + drain)
+                notes.append(f"🩸吸血+{drain}")
+
+            # 反射
+            if s_def.reflect_rate > 0 and dmg > 0 and hp[opp] > 0:
+                ref = max(5, int(round(dmg * s_def.reflect_rate)))
+                hp[side] = max(0, hp[side] - ref)
+                notes.append(f"🪞反射-{ref}")
+
+            # 状態異常付与（耐性考慮）
+            if hp[opp] > 0:
+                res = s_def.status_resist
+                if s_atk.poison_chance > 0 and poison[opp] <= 0 and random.random() < s_atk.poison_chance * (1.0 - res):
+                    poison[opp] = 3
+                    notes.append("☠️猛毒付与")
+                if s_atk.burn_chance > 0 and burn[opp] <= 0 and random.random() < s_atk.burn_chance * (1.0 - res):
+                    burn[opp] = 3
+                    notes.append("🔥火傷付与")
+                if s_atk.stun_chance > 0 and not stun[opp] and stun_cd[opp] <= 0 and random.random() < s_atk.stun_chance * (1.0 - res):
+                    stun[opp] = True
+                    stun_cd[opp] = 2
+                    notes.append("⚡スタン付与")
 
             crit_tag = " 💥**会心！**" if is_crit else ""
+            note_txt = f"（{' / '.join(notes)}）" if notes else ""
             if use_skill:
                 logs.append(
                     f"T{turn}: {s_atk.skill_emoji} **{attacker.name}** の『{s_atk.skill_name}』！"
-                    f" **{defender.name}** に **{dmg}** ダメージ{crit_tag}{heal_note}（残HP {rem}）"
+                    f" **{defender.name}** に **{dmg}** ダメージ{crit_tag}{note_txt}（残HP {hp[opp]}）"
                 )
             else:
                 logs.append(
                     f"T{turn}: ⚔️ **{attacker.name}** の攻撃！"
-                    f" **{defender.name}** に **{dmg}** ダメージ{crit_tag}（残HP {rem}）"
+                    f" **{defender.name}** に **{dmg}** ダメージ{crit_tag}{note_txt}（残HP {hp[opp]}）"
                 )
 
-        if hp_a <= 0 or hp_b <= 0:
+        if hp["a"] <= 0 or hp["b"] <= 0:
             break
 
+        # ターン終了時：リジェネ＆継続ダメージ
+        for side, p, st in (("a", pet_a, sa), ("b", pet_b, sb)):
+            if hp[side] <= 0:
+                continue
+            if stun_cd[side] > 0:
+                stun_cd[side] -= 1
+            if st.regen_ratio > 0 and hp[side] < st.max_hp:
+                rh = max(6, int(round(st.max_hp * st.regen_ratio)))
+                hp[side] = min(st.max_hp, hp[side] + rh)
+                logs.append(f"　💚 **{p.name}** の自動回復（HP+{rh}）")
+            if poison[side] > 0:
+                poison[side] -= 1
+                pd = max(8, int(round(st.max_hp * 0.06)))
+                hp[side] = max(0, hp[side] - pd)
+                logs.append(f"　☠️ **{p.name}** は猛毒で **{pd}** ダメージ！（残HP {hp[side]}）")
+            if burn[side] > 0 and hp[side] > 0:
+                burn[side] -= 1
+                bd = max(6, int(round(st.max_hp * 0.05)))
+                hp[side] = max(0, hp[side] - bd)
+                logs.append(f"　🔥 **{p.name}** は火傷で **{bd}** ダメージ！（残HP {hp[side]}）")
+
+        if hp["a"] <= 0 or hp["b"] <= 0:
+            break
+
+    hp_a, hp_b = hp["a"], hp["b"]
     if hp_a > hp_b:
         winner_id, loser_id = pet_a.user_id, pet_b.user_id
     elif hp_b > hp_a:
@@ -970,12 +1117,22 @@ def simulate_dungeon(
     *,
     equipped_key: str | None = None,
     battle_time: bool = False,
+    job_key: str | None = None,
+    job_level: int = 1,
+    equipped_skills: dict[str, int] | list[str] | None = None,
 ) -> DungeonResult:
-    """3ウェーブ（雑魚2戦＋ボス1戦）のソロダンジョン探索（素材・育成アイテム・限定装備ドロップ付き）。"""
+    """3ウェーブ（雑魚2戦＋ボス1戦）のソロダンジョン探索（素材・育成アイテム・限定装備・スキル書ドロップ付き）。"""
+    from utils.pet_skills import DUNGEON_SKILL_BOOKS
+
     dungeon = DUNGEONS[tier_key]
-    stats = compute_combat_stats(pet, equipped_key)
+    stats = compute_combat_stats(
+        pet, equipped_key, job_key=job_key, job_level=job_level, equipped_skills=equipped_skills
+    )
     hp = stats.max_hp
+    barrier = int(round(stats.max_hp * stats.barrier_ratio))
     logs: list[str] = []
+    if barrier > 0:
+        logs.append(f"🔰 **{pet.name}** は障壁バリア（耐久 {barrier}）を展開して突入！")
 
     encounters = [*dungeon["waves"], dungeon["boss"]]
     waves_cleared = 0
@@ -985,6 +1142,10 @@ def simulate_dungeon(
     ):
         is_boss = idx == len(encounters)
         e_hp = enemy_max_hp
+        e_poison = 0
+        e_burn = 0
+        e_stun = False
+        e_stun_cd = 0
         stage_tag = "【BOSS】" if is_boss else f"【第{idx}層】"
         logs.append(f"{stage_tag} {enemy_emoji} **{enemy_name}**（HP {e_hp}）が現れた！")
 
@@ -996,6 +1157,17 @@ def simulate_dungeon(
                 stats.atk, enemy_def, stats.crit_rate, multiplier=1.6 if use_skill else 1.0
             )
             e_hp = max(0, e_hp - dmg)
+            if stats.lifesteal_rate > 0 and dmg > 0:
+                hp = min(stats.max_hp, hp + max(5, int(round(dmg * stats.lifesteal_rate))))
+            if e_hp > 0:
+                if stats.poison_chance > 0 and e_poison <= 0 and random.random() < stats.poison_chance:
+                    e_poison = 3
+                if stats.burn_chance > 0 and e_burn <= 0 and random.random() < stats.burn_chance:
+                    e_burn = 3
+                if stats.stun_chance > 0 and not e_stun and e_stun_cd <= 0 and random.random() < stats.stun_chance:
+                    e_stun = True
+                    e_stun_cd = 2
+
             if e_hp <= 0:
                 crit_tag = "💥" if is_crit else ""
                 if use_skill:
@@ -1008,8 +1180,34 @@ def simulate_dungeon(
                     )
                 break
 
-            e_dmg, _ = _calc_damage(enemy_atk, stats.defense, 0.06)
-            hp = max(0, hp - e_dmg)
+            if e_stun:
+                e_stun = False
+                logs.append(f"　⚡ **{enemy_name}** はスタンして動けない！")
+            else:
+                eff_eatk = int(round(enemy_atk * (0.82 if e_burn > 0 else 1.0)))
+                e_dmg, _ = _calc_damage(eff_eatk, stats.defense, 0.06)
+                hp_dmg = e_dmg
+                if barrier > 0:
+                    ab = min(barrier, hp_dmg)
+                    barrier -= ab
+                    hp_dmg -= ab
+                hp = max(0, hp - hp_dmg)
+                if stats.reflect_rate > 0 and e_dmg > 0:
+                    e_hp = max(0, e_hp - max(5, int(round(e_dmg * stats.reflect_rate))))
+
+            if e_stun_cd > 0:
+                e_stun_cd -= 1
+            if stats.regen_ratio > 0 and hp > 0:
+                hp = min(stats.max_hp, hp + max(5, int(round(stats.max_hp * stats.regen_ratio))))
+            if e_poison > 0 and e_hp > 0:
+                e_poison -= 1
+                e_hp = max(0, e_hp - max(8, int(round(enemy_max_hp * 0.06))))
+            if e_burn > 0 and e_hp > 0:
+                e_burn -= 1
+                e_hp = max(0, e_hp - max(6, int(round(enemy_max_hp * 0.05))))
+            if e_hp <= 0:
+                logs.append(f"　☠️ 継続ダメージで **{enemy_name}** を撃破！")
+                break
 
         if e_hp > 0:
             logs.append(f"　💨 **{pet.name}** は力尽きて撤退した…（敵残HP {e_hp}）")
@@ -1038,6 +1236,12 @@ def simulate_dungeon(
         eq_chance = float(dungeon["equip_chance"]) * (1.35 if battle_time else 1.0)
         if random.random() < eq_chance:
             dropped_items.append((str(dungeon["equip"]), 1))
+        # ダンジョン限定「スキル書」ドロップ
+        sb_entry = DUNGEON_SKILL_BOOKS.get(tier_key)
+        if sb_entry:
+            book_key, base_chance = sb_entry
+            if random.random() < base_chance * (1.5 if battle_time else 1.0):
+                dropped_items.append((book_key, 1))
     else:
         xp_gain = 1 if waves_cleared >= 1 else 0
         food_gain = 1 if waves_cleared >= 2 else 0
