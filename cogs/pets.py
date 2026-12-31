@@ -182,21 +182,28 @@ def pet_embed(owner: discord.abc.User, pet: Pet, *, accessory: str | None = None
     if accessory and accessory in PET_ACCESSORIES:
         acc_info = PET_ACCESSORIES[accessory]
         acc_line = f"\n装飾品: {acc_info['emoji']} **{acc_info['name']}**"
+    from utils.pet_traits import format_trait_line
+    sh = "✨" if pet.is_shiny else ""
     embed = discord.Embed(
-        title=f"{info['emoji']} {pet.name}",
+        title=f"{info['emoji']} {sh}{pet.name}",
         description=(
-            f"{owner.mention} の{info['name']}　／　**{stage}**\n"
+            f"{owner.mention} の{info['name']}　／　**{stage}**（{element_label(pet.element)}・枠{pet.slot}/{MAX_PARTY_SIZE}）\n"
             f"*{info['flavor']}*\n"
             f"ようす: **{mood_text(pet)}**{acc_line}\n"
             f"{_food_line(pet)}"
         ),
-        color=0xD4AF37,
+        color=0xFFD700 if pet.is_shiny else 0xD4AF37,
     )
     if need:
         xp_line = f"Lv.**{level}**　**{stage}**　次まで `{stat_bar(into / need * 100)}` **{into}/{need}**"
     else:
         xp_line = f"Lv.**{level}**　**{stage}**　最大レベル"
     embed.add_field(name="成長", value=xp_line, inline=False)
+    embed.add_field(
+        name="属性・性格・個体値",
+        value=f"属性: **{element_label(pet.element)}**\n{format_trait_line(pet.nature, pet.is_shiny, pet.iv_bonus)}",
+        inline=False,
+    )
     embed.add_field(
         name="ようす",
         value="\n".join(
@@ -224,12 +231,19 @@ def pet_status_embed(owner: discord.abc.User, pet: Pet, *, accessory: str | None
         level_line = f"**Lv.{level}**　**{stage}**　次まで **{into}/{need}**"
     else:
         level_line = f"**Lv.{level}**　**{stage}**　最大レベル"
+    from utils.pet_traits import format_trait_line
+    sh = "✨" if pet.is_shiny else ""
     embed = discord.Embed(
-        title=f"{info['emoji']} {pet.name} の様子",
-        description=f"{owner.mention} の{info['name']}",
-        color=0xD4AF37,
+        title=f"{info['emoji']} {sh}{pet.name} の様子",
+        description=f"{owner.mention} の{info['name']}（{element_label(pet.element)}・枠{pet.slot}/{MAX_PARTY_SIZE}）",
+        color=0xFFD700 if pet.is_shiny else 0xD4AF37,
     )
     embed.add_field(name="レベル", value=level_line, inline=False)
+    embed.add_field(
+        name="属性・性格・個体値",
+        value=f"属性: **{element_label(pet.element)}**\n{format_trait_line(pet.nature, pet.is_shiny, pet.iv_bonus)}",
+        inline=False,
+    )
     embed.add_field(
         name="愛着度",
         value=f"`{stat_bar(pet.happiness)}` **{affection}** / 100",
@@ -1956,8 +1970,12 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             content=f"{info['emoji']} **{pet.name}**（{element_label(pet.element)} / 枠{pet.slot}/{MAX_PARTY_SIZE} / Lv.1 {growth_stage(1, pet.species)}）を迎えました！",
             hint=interaction.channel if isinstance(interaction.channel, (discord.TextChannel, discord.Thread)) else None,
         )
+        from utils.pet_traits import format_trait_line
+        trait_txt = format_trait_line(pet.nature, pet.is_shiny, pet.iv_bonus)
+        shiny_banner = "🌈✨ **超レア！色違い（シャイニー）が出ました！！** ✨🌈\n" if pet.is_shiny else ""
         notice = (
-            f"{info['emoji']} **{pet.name}**（{element_label(pet.element)} / 枠{pet.slot}/{MAX_PARTY_SIZE}）を迎えました！\n"
+            f"{shiny_banner}{info['emoji']} **{pet.display_name_with_shiny}**（{element_label(pet.element)} / 枠{pet.slot}/{MAX_PARTY_SIZE}）を迎えました！\n"
+            f"{trait_txt}\n"
             f"`/pet_party` から最大{MAX_PARTY_SIZE}匹のペットをいつでも切り替えて育成できます。\n"
             + (self._panel_notice(opened[0], opened[1]) if opened else "")
         )
