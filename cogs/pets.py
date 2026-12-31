@@ -77,11 +77,33 @@ from utils.pets import (
     stat_bar,
 )
 
+from utils.pet_elements import (
+    BOSS_ELEMENTS,
+    DUNGEON_ELEMENTS,
+    ELEMENTS,
+    advantageous_element_against,
+    element_label,
+)
+from utils.pet_party_ui import (
+    DungeonPetSelectView,
+    PetPartyView,
+    RaidPetPickView,
+    SoloTeamSelectView,
+    TagBattleLobbyView,
+    build_party_embed,
+)
+from utils.pets import MAX_PARTY_SIZE
+
 logger = logging.getLogger("discord_bot")
 
 SPECIES_CHOICES = [
     app_commands.Choice(name=f"{info['emoji']} {info['name']}", value=key)
     for key, info in SPECIES.items()
+]
+
+ELEMENT_CHOICES = [
+    app_commands.Choice(name=f"{info['emoji']} {info['name']}属性", value=key)
+    for key, info in ELEMENTS.items()
 ]
 
 DUNGEON_CHOICES = [
@@ -648,15 +670,18 @@ def _interactive_pvp_embed(session: InteractivePvpSession) -> discord.Embed:
         color = 0xE74C3C
 
     embed = discord.Embed(title=title, description=desc, color=color)
-    for f in (a, b):
+    for idx_side, f in enumerate((a, b)):
         ready = "✅ 選択済み" if f.pending_move else "⏳ 考え中…"
         if session.finished:
             ready = "🏆 勝利" if session.winner_id == f.user_id else "💀 敗北"
+        team = session.team_a if idx_side == 0 else session.team_b
+        rem = session.remaining_a if idx_side == 0 else session.remaining_b
+        team_tag = f" ｜ 残 **{rem}/{len(team)}匹**" if len(team) > 1 else ""
         embed.add_field(
-            name=f"{f.pet.species_info['emoji']} {f.pet.name}（{f.owner_name} / Lv.{f.pet.level}）",
+            name=f"{f.pet.species_info['emoji']} {f.pet.name}（{element_label(f.stats.element)} / {f.owner_name} / Lv.{f.pet.level}）",
             value=(
                 f"HP `{hp_bar(f.hp, f.max_hp, 10)}` **{f.hp}/{f.max_hp}**\n"
-                f"SP `{hp_bar(f.sp, 100, 10)}` **{f.sp}/100**\n"
+                f"SP `{hp_bar(f.sp, 100, 10)}` **{f.sp}/100**{team_tag}\n"
                 f"状態: {ready}"
             ),
             inline=True,
@@ -1172,6 +1197,24 @@ class RaidBossView(discord.ui.View):
     ) -> None:
         await self._handle(interaction, "cheer")
 
+    @discord.ui.button(label="出撃ペット変更", emoji="🐾", style=discord.ButtonStyle.secondary)
+    async def pick_pet_btn(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        if interaction.guild is None:
+            return
+        party = self.cog.store.get_party(interaction.guild.id, interaction.user.id)
+        if not party:
+            await interaction.response.send_message("まだペットがいません。", ephemeral=True)
+            return
+        b_el = BOSS_ELEMENTS.get(self.session.tier_key, "dark")
+        adv = advantageous_element_against(b_el)
+        await interaction.response.send_message(
+            f"ボス属性: **{element_label(b_el)}**（有利属性: **{element_label(adv)}**）\nこのレイドで戦う1匹を選んでください：",
+            view=RaidPetPickView(self.cog, interaction.guild.id, self.session.channel_id, interaction.user.id, self.session.tier_key, party),
+            ephemeral=True,
+        )
+
     async def on_timeout(self) -> None:
         if not self.session.finished:
             await self.cog.finalize_raid(self, victory=False)
@@ -1197,17 +1240,36 @@ class ScoutAcceptView(discord.ui.View):
     @discord.ui.button(label="スカウトして仲間にする", emoji="🤝", style=discord.ButtonStyle.success)
     async def recruit(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         assert interaction.guild is not None
-        updated = self.cog.store.set_species(interaction.guild.id, self.user_id, self.species)
+        info = SPECIAL_SPECIES[self.species]
+        party = self.cog.store.get_party(interaction.guild.id, self.user_id)
         self.stop()
+        if len(party) < MAX_PARTY_SIZE:
+            added = self.cog.store.adopt(
+                interaction.guild.id,
+                self.user_id,
+                str(info["name"]),
+                self.species,
+                allow_special=True,
+            )
+            if added is not None:
+                await interaction.response.edit_message(
+                    content=(
+                        f"🎉 {info['emoji']} **{added.name}**（{element_label(added.element)}）を **枠{added.slot}/{MAX_PARTY_SIZE}** にスカウトしました！\n"
+                        f"`/pet_party` から育成するペットをいつでも切り替えられます！"
+                    ),
+                    embed=None,
+                    view=None,
+                )
+                return
+        updated = self.cog.store.set_species(interaction.guild.id, self.user_id, self.species)
         if updated is None:
             await interaction.response.edit_message(
                 content="⚠️ スカウトに失敗しました。", view=None
             )
             return
-        info = SPECIAL_SPECIES[self.species]
         await interaction.response.edit_message(
             content=(
-                f"🎉 {info['emoji']} **{info['name']}** をスカウトしました！\n"
+                f"🎉 {info['emoji']} **{info['name']}** をスカウトしました！（パーティ満員のため育成中の相棒へ反映）\n"
                 f"相棒 **{updated.name}**（Lv.{updated.level}）が新たな姿になりました！"
             ),
             embed=None,
@@ -1551,6 +1613,7 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         self._dungeon_cooldowns: dict[tuple[int, int], float] = {}
         self._scout_cooldowns: dict[tuple[int, int], float] = {}
         self._active_raids: dict[int, RaidSession] = {}
+        self._raid_pet_slots: dict[tuple[int, int], int] = {}
         self._active_rpg_battles: dict[int, RpgBattleSession] = {}
         self._last_battle_announce: dict[int, str] = {}
         self._last_raid_spawn: dict[int, str] = {}
@@ -1858,16 +1921,26 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         elif from_button:
             await interaction.followup.send(result.message, ephemeral=True)
 
-    async def finish_adopt(self, interaction: discord.Interaction, species: str, name: str) -> None:
+    async def finish_adopt(
+        self,
+        interaction: discord.Interaction,
+        species: str,
+        name: str,
+        element: str | None = None,
+    ) -> None:
         ctx = self._require_guild_member(interaction)
         if ctx is None:
             await interaction.response.send_message("サーバー内でのみ使えます。", ephemeral=True)
             return
         guild, member = ctx
-        if self.store.get(guild.id, member.id) is not None:
-            await interaction.response.send_message("すでにペットがいます。", ephemeral=True)
+        party = self.store.get_party(guild.id, member.id)
+        if len(party) >= MAX_PARTY_SIZE:
+            await interaction.response.send_message(
+                f"すでに最大 **{MAX_PARTY_SIZE}匹** までペットを所持しています。新しく迎えるには `/pet release` で1匹とお別れしてください。",
+                ephemeral=True,
+            )
             return
-        pet = self.store.adopt(guild.id, member.id, name, species)
+        pet = self.store.adopt(guild.id, member.id, name, species, element=element)
         if pet is None:
             await interaction.response.send_message(
                 f"名前は1〜{NAME_MAX}文字で、記号 @ # : ` は使えません。",
@@ -1880,12 +1953,13 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             guild,
             member,
             pet,
-            content=f"{info['emoji']} **{pet.name}**（Lv.1 {growth_stage(1, pet.species)}）を迎えました。エサは5個あります。",
+            content=f"{info['emoji']} **{pet.name}**（{element_label(pet.element)} / 枠{pet.slot}/{MAX_PARTY_SIZE} / Lv.1 {growth_stage(1, pet.species)}）を迎えました！",
             hint=interaction.channel if isinstance(interaction.channel, (discord.TextChannel, discord.Thread)) else None,
         )
         notice = (
-            f"{info['emoji']} **{pet.name}** を迎えました。\n"
-            + (self._panel_notice(opened[0], opened[1]) if opened else "パネルを用意できませんでした。")
+            f"{info['emoji']} **{pet.name}**（{element_label(pet.element)} / 枠{pet.slot}/{MAX_PARTY_SIZE}）を迎えました！\n"
+            f"`/pet_party` から最大{MAX_PARTY_SIZE}匹のペットをいつでも切り替えて育成できます。\n"
+            + (self._panel_notice(opened[0], opened[1]) if opened else "")
         )
         await interaction.followup.send(notice, ephemeral=True)
 
@@ -2028,17 +2102,22 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             file=pet_file(pet, accessory=acc),
         )
 
-    @app_commands.command(name="adopt", description="ペットを迎えます")
-    @app_commands.describe(species="迎えるペットの種類", name="ペットの名前（16文字まで）")
-    @app_commands.choices(species=SPECIES_CHOICES)
+    @app_commands.command(name="adopt", description="ペットを迎えます（最大6匹まで所持可能）")
+    @app_commands.describe(
+        species="迎えるペットの種類",
+        name="ペットの名前（16文字まで）",
+        element="ペットの属性（省略時は種族の標準属性）",
+    )
+    @app_commands.choices(species=SPECIES_CHOICES, element=ELEMENT_CHOICES)
     @app_commands.guild_only()
     async def adopt(
         self,
         interaction: discord.Interaction,
         species: app_commands.Choice[str],
         name: str,
+        element: app_commands.Choice[str] | None = None,
     ) -> None:
-        await self.finish_adopt(interaction, species.value, name)
+        await self.finish_adopt(interaction, species.value, name, element=element.value if element else None)
 
     @app_commands.command(name="feed", description="ペットに餌をあげます")
     @app_commands.guild_only()
@@ -2252,43 +2331,24 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
     ) -> None:
         assert interaction.guild is not None
         guild = interaction.guild
-        pet_a = self.store.get(guild.id, challenger.id)
-        pet_b = self.store.get(guild.id, opponent.id)
-        if pet_a is None or pet_b is None:
+        party_a = self.store.get_party(guild.id, challenger.id)
+        party_b = self.store.get_party(guild.id, opponent.id)
+        if not party_a or not party_b:
             await interaction.response.edit_message(
                 content="⚠️ どちらかのペットが見つからなくなったため、バトルを中止しました。",
                 embed=None,
                 view=None,
             )
             return
-        eq_a = self.store.get_equipped(guild.id, challenger.id)
-        eq_b = self.store.get_equipped(guild.id, opponent.id)
-        job_a, jxp_a = self.store.get_job(guild.id, challenger.id, species=pet_a.species)
-        job_b, jxp_b = self.store.get_job(guild.id, opponent.id, species=pet_b.species)
-        bt = is_battle_time(self.store.get_pet_settings(guild.id))
-        session = InteractivePvpSession.create(
-            guild.id,
-            challenger.id,
-            challenger.display_name,
-            pet_a,
-            eq_a,
-            opponent.id,
-            opponent.display_name,
-            pet_b,
-            eq_b,
-            battle_time=bt,
-            job_a=job_a,
-            job_lv_a=job_level_progress(jxp_a)[0],
-            job_b=job_b,
-            job_lv_b=job_level_progress(jxp_b)[0],
-            equipped_skills_a=self.store.get_equipped_skill_levels(guild.id, challenger.id),
-            equipped_skills_b=self.store.get_equipped_skill_levels(guild.id, opponent.id),
-        )
+        view = SoloTeamSelectView(self, guild, challenger, opponent)
+        view.btn_cmd.disabled = not view._ready()
+        view.btn_auto.disabled = not view._ready()
         await interaction.response.edit_message(
-            content=f"{challenger.mention} vs {opponent.mention}",
-            embed=_interactive_pvp_embed(session),
-            view=InteractivePvpView(self, session, challenger, opponent),
+            content=f"{challenger.mention} vs {opponent.mention} — ソロ 3vs3 チーム選出",
+            embed=view.build_embed(),
+            view=view,
         )
+        view.message = await interaction.original_response()
 
     async def _finish_interactive_pvp(
         self,
@@ -2507,6 +2567,25 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             )
             return
         self._dungeon_cooldowns[cd_key] = now
+
+        party = self.store.get_party(guild.id, member.id)
+        if len(party) >= 2:
+            d_info = DUNGEONS[difficulty.value]
+            d_el = DUNGEON_ELEMENTS.get(difficulty.value, "fire")
+            adv_el = advantageous_element_against(d_el)
+            embed = discord.Embed(
+                title=f"🗺️ {d_info['name']} — 出撃ペット選択",
+                description=(
+                    f"ダンジョン属性: **{element_label(d_el)}**（有利属性: **{element_label(adv_el)}** ×2.0）\n"
+                    f"所持ペット（{len(party)}匹）から出撃する **1匹** を選んでください！"
+                ),
+                color=0x3498DB,
+            )
+            await interaction.response.send_message(
+                embed=embed,
+                view=DungeonPetSelectView(self, guild.id, member.id, difficulty.value, bt, party),
+            )
+            return
 
         equipped = self.store.get_equipped(guild.id, member.id)
         jkey, jxp = self.store.get_job(guild.id, member.id, species=pet.species)
@@ -2960,7 +3039,12 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             await interaction.response.send_message("サーバー内でのみ使えます。", ephemeral=True)
             return
         guild, member = ctx
-        pet = self.store.get(guild.id, member.id)
+        chosen_slot = self._raid_pet_slots.get((view.session.channel_id, member.id))
+        pet = (
+            self.store.get_pet_slot(guild.id, member.id, chosen_slot)
+            if chosen_slot is not None
+            else self.store.get(guild.id, member.id)
+        ) or self.store.get(guild.id, member.id)
         if pet is None:
             await interaction.response.send_message(
                 "まだペットがいません。先にペットを迎えて参加してください！",
@@ -2969,7 +3053,15 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             return
 
         equipped = self.store.get_equipped(guild.id, member.id)
-        ok, msg = view.session.perform_action(pet, action, equipped_key=equipped)
+        jkey, jxp = self.store.get_job(guild.id, member.id, species=pet.species)
+        ok, msg = view.session.perform_action(
+            pet,
+            action,
+            equipped_key=equipped,
+            job_key=jkey,
+            job_level=job_level_progress(jxp)[0],
+            equipped_skills=self.store.get_equipped_skill_levels(guild.id, member.id),
+        )
         if not ok:
             await interaction.response.send_message(msg, ephemeral=True)
             return
@@ -4058,6 +4150,41 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             self.store.add_vc_seconds(member.guild.id, member.id, 0)
 
 
+class PetPartyCog(commands.Cog):
+    """6匹パーティ管理（/pet_party）と2on2タッグバトル（/pet_tag_battle）用トップレベルコマンド。"""
+
+    def __init__(self, bot: commands.Bot, pet_cog: PetCog) -> None:
+        self.bot = bot
+        self.pet_cog = pet_cog
+
+    @app_commands.command(name="pet_party", description="所持ペット（最大6匹）の確認・育成対象の切替・属性変更を行います")
+    @app_commands.guild_only()
+    async def pet_party(self, interaction: discord.Interaction) -> None:
+        ctx = self.pet_cog._require_guild_member(interaction)
+        if ctx is None:
+            await interaction.response.send_message("サーバー内でのみ使えます。", ephemeral=True)
+            return
+        guild, member = ctx
+        embed = build_party_embed(self.pet_cog, guild.id, member.id, member.display_name)
+        view = PetPartyView(self.pet_cog, guild.id, member.id, member.display_name)
+        await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
+
+    @app_commands.command(name="pet_tag_battle", description="2on2 タッグバトル（チームA 2人 vs チームB 2人）を募集します")
+    @app_commands.guild_only()
+    async def pet_tag_battle(self, interaction: discord.Interaction) -> None:
+        ctx = self.pet_cog._require_guild_member(interaction)
+        if ctx is None:
+            await interaction.response.send_message("サーバー内でのみ使えます。", ephemeral=True)
+            return
+        guild, member = ctx
+        if not self.pet_cog.store.get_party(guild.id, member.id):
+            await interaction.response.send_message("先に `/pet adopt` でペットを迎えてください。", ephemeral=True)
+            return
+        lobby = TagBattleLobbyView(self.pet_cog, guild, member)
+        await interaction.response.send_message(embed=lobby.build_embed(), view=lobby)
+        lobby.message = await interaction.original_response()
+
+
 async def setup(bot: commands.Bot) -> None:
     bot.add_dynamic_items(
         PetActionButton,
@@ -4066,4 +4193,6 @@ async def setup(bot: commands.Bot) -> None:
         PetAdoptButton,
         PetMenuButton,
     )
-    await bot.add_cog(PetCog(bot))
+    pet_cog = PetCog(bot)
+    await bot.add_cog(pet_cog)
+    await bot.add_cog(PetPartyCog(bot, pet_cog))

@@ -784,6 +784,7 @@ class CombatStats:
     burn_chance: float = 0.0
     stun_chance: float = 0.0
     status_resist: float = 0.0
+    element: str = "fire"
 
 
 def compute_combat_stats(
@@ -902,6 +903,7 @@ def compute_combat_stats(
         burn_chance=min(0.60, burn_chance),
         stun_chance=min(0.30, stun_chance),
         status_resist=min(0.75, status_resist),
+        element=pet.element,
     )
 
 
@@ -969,9 +971,12 @@ def simulate_pvp_battle(
     if barrier["b"] > 0:
         logs.append(f"🔰 **{pet_b.name}** は開幕バリア（耐久 {barrier['b']}）を展開！")
 
+    from utils.pet_elements import element_effectiveness_tag, element_multiplier
+
     turn = 0
     for turn in range(1, 16):
-        if sa.spd * random.uniform(0.85, 1.15) >= sb.spd * random.uniform(0.85, 1.15):
+        # すばやさが速い順から行動（同値のみ50%ランダム）
+        if sa.spd > sb.spd or (sa.spd == sb.spd and random.random() < 0.5):
             order = [("a", "b", pet_a, pet_b, sa, sb), ("b", "a", pet_b, pet_a, sb, sa)]
         else:
             order = [("b", "a", pet_b, pet_a, sb, sa), ("a", "b", pet_a, pet_b, sa, sb)]
@@ -985,11 +990,15 @@ def simulate_pvp_battle(
                 continue
 
             use_skill = (turn % 3 == 0) or (random.random() < 0.20)
-            mult = 1.55 if use_skill else 1.0
+            el_mult = element_multiplier(s_atk.element, s_def.element)
+            mult = (1.55 if use_skill else 1.0) * el_mult
             eff_atk = int(round(s_atk.atk * (0.82 if burn[side] > 0 else 1.0)))
             dmg, is_crit = _calc_damage(eff_atk, s_def.defense, s_atk.crit_rate, multiplier=mult)
 
             notes: list[str] = []
+            el_tag = element_effectiveness_tag(el_mult)
+            if el_tag:
+                notes.append(el_tag)
             if use_skill and s_atk.job_name in ("僧侶", "天界の大司教", "星詠みの賢者", "月光の騎士王"):
                 heal = max(12, int(round(s_atk.max_hp * 0.07)))
                 hp[side] = min(s_atk.max_hp, hp[side] + heal)
@@ -1093,6 +1102,326 @@ def simulate_pvp_battle(
         stats_b=sb,
         logs=logs,
     )
+
+
+@dataclass
+class _TeamUnit:
+    owner_id: int
+    owner_name: str
+    pet: Pet
+    stats: CombatStats
+    hp: int
+    max_hp: int
+    barrier: int = 0
+    poison: int = 0
+    burn: int = 0
+    stun: bool = False
+    stun_cd: int = 0
+
+
+@dataclass(frozen=True)
+class TeamPvpResult:
+    winner_id: int
+    loser_id: int
+    turns: int
+    remaining_a: int
+    total_a: int
+    remaining_b: int
+    total_b: int
+    logs: list[str]
+
+
+def simulate_team_pvp_battle(
+    owner_a_id: int,
+    owner_a_name: str,
+    pets_a: list[Pet],
+    owner_b_id: int,
+    owner_b_name: str,
+    pets_b: list[Pet],
+    *,
+    equip_a: str | None = None,
+    equip_b: str | None = None,
+    job_a: str | None = None,
+    job_lv_a: int = 1,
+    job_b: str | None = None,
+    job_lv_b: int = 1,
+    equipped_skills_a: dict[str, int] | list[str] | None = None,
+    equipped_skills_b: dict[str, int] | list[str] | None = None,
+) -> TeamPvpResult:
+    """ソロ3vs3チームバトル：先に相手の選出ペットをすべて倒したプレイヤーの勝利（属性相性＆すばやさ順）。"""
+    from utils.pet_elements import element_effectiveness_tag, element_label, element_multiplier
+
+    def _build_team(oid: int, oname: str, plist: list[Pet], eq, jk, jlv, sks) -> list[_TeamUnit]:
+        units: list[_TeamUnit] = []
+        for p in plist[:3]:
+            st = compute_combat_stats(p, eq, job_key=jk, job_level=jlv, equipped_skills=sks)
+            units.append(_TeamUnit(oid, oname, p, st, st.max_hp, st.max_hp, barrier=int(round(st.max_hp * st.barrier_ratio))))
+        return units
+
+    ta = _build_team(owner_a_id, owner_a_name, pets_a, equip_a, job_a, job_lv_a, equipped_skills_a)
+    tb = _build_team(owner_b_id, owner_b_name, pets_b, equip_b, job_b, job_lv_b, equipped_skills_b)
+    ia, ib = 0, 0
+    logs: list[str] = [
+        f"⚔️ **3vs3 ソロチーム戦開始！** {ta[0].pet.name}（{element_label(ta[0].stats.element)}） vs {tb[0].pet.name}（{element_label(tb[0].stats.element)}）"
+    ]
+
+    turn = 0
+    for turn in range(1, 41):
+        if ia >= len(ta) or ib >= len(tb):
+            break
+        ua, ub = ta[ia], tb[ib]
+        # すばやさ順（完全同値のみ50%ランダム）
+        if ua.stats.spd > ub.stats.spd or (ua.stats.spd == ub.stats.spd and random.random() < 0.5):
+            order = [(ua, ub), (ub, ua)]
+        else:
+            order = [(ub, ua), (ua, ub)]
+
+        for atk_u, def_u in order:
+            if atk_u.hp <= 0 or def_u.hp <= 0:
+                continue
+            if atk_u.stun:
+                atk_u.stun = False
+                logs.append(f"T{turn}: ⚡ **{atk_u.pet.name}** はスタンして動けない！")
+                continue
+            use_skill = (turn % 3 == 0) or (random.random() < 0.22)
+            el_m = element_multiplier(atk_u.stats.element, def_u.stats.element)
+            mult = (1.55 if use_skill else 1.0) * el_m
+            eff_atk = int(round(atk_u.stats.atk * (0.82 if atk_u.burn > 0 else 1.0)))
+            dmg, is_crit = _calc_damage(eff_atk, def_u.stats.defense, atk_u.stats.crit_rate, multiplier=mult)
+
+            notes: list[str] = []
+            el_tag = element_effectiveness_tag(el_m)
+            if el_tag:
+                notes.append(el_tag)
+            hp_dmg = dmg
+            if def_u.barrier > 0:
+                ab = min(def_u.barrier, hp_dmg)
+                def_u.barrier -= ab
+                hp_dmg -= ab
+                notes.append(f"🔰障壁-{ab}")
+            def_u.hp = max(0, def_u.hp - hp_dmg)
+            if atk_u.stats.lifesteal_rate > 0 and dmg > 0:
+                dr = max(6, int(round(dmg * atk_u.stats.lifesteal_rate)))
+                atk_u.hp = min(atk_u.max_hp, atk_u.hp + dr)
+                notes.append(f"🩸吸血+{dr}")
+            if def_u.stats.reflect_rate > 0 and dmg > 0 and def_u.hp > 0:
+                rf = max(5, int(round(dmg * def_u.stats.reflect_rate)))
+                atk_u.hp = max(0, atk_u.hp - rf)
+                notes.append(f"🪞反射-{rf}")
+            if def_u.hp > 0:
+                res = def_u.stats.status_resist
+                if atk_u.stats.poison_chance > 0 and def_u.poison <= 0 and random.random() < atk_u.stats.poison_chance * (1.0 - res):
+                    def_u.poison = 3
+                    notes.append("☠️猛毒")
+                if atk_u.stats.burn_chance > 0 and def_u.burn <= 0 and random.random() < atk_u.stats.burn_chance * (1.0 - res):
+                    def_u.burn = 3
+                    notes.append("🔥火傷")
+                if atk_u.stats.stun_chance > 0 and not def_u.stun and def_u.stun_cd <= 0 and random.random() < atk_u.stats.stun_chance * (1.0 - res):
+                    def_u.stun = True
+                    def_u.stun_cd = 2
+                    notes.append("⚡スタン")
+
+            crit_tag = " 💥会心!" if is_crit else ""
+            ntxt = f"（{' / '.join(notes)}）" if notes else ""
+            act = f"{atk_u.stats.skill_emoji}『{atk_u.stats.skill_name}』" if use_skill else "⚔️攻撃"
+            logs.append(f"T{turn}: **{atk_u.pet.name}** の{act}！ **{def_u.pet.name}** に **{dmg}**{crit_tag}{ntxt}（残HP {def_u.hp}）")
+
+        # ターン終了時：リジェネ＆毒・火傷
+        for u in (ua, ub):
+            if u.hp <= 0:
+                continue
+            if u.stun_cd > 0:
+                u.stun_cd -= 1
+            if u.stats.regen_ratio > 0 and u.hp < u.max_hp:
+                u.hp = min(u.max_hp, u.hp + max(6, int(round(u.max_hp * u.stats.regen_ratio))))
+            if u.poison > 0:
+                u.poison -= 1
+                u.hp = max(0, u.hp - max(8, int(round(u.max_hp * 0.06))))
+            if u.burn > 0 and u.hp > 0:
+                u.burn -= 1
+                u.hp = max(0, u.hp - max(6, int(round(u.max_hp * 0.05))))
+
+        # 撃破＆次の控え繰り出し
+        if ua.hp <= 0:
+            logs.append(f"💥 **{ua.pet.name}** が倒れた！")
+            ia += 1
+            if ia < len(ta):
+                nxt = ta[ia]
+                logs.append(f"🔄 {owner_a_name} は **{nxt.pet.name}**（{element_label(nxt.stats.element)}）を繰り出した！（残り {len(ta) - ia}匹）")
+        if ub.hp <= 0:
+            logs.append(f"💥 **{ub.pet.name}** が倒れた！")
+            ib += 1
+            if ib < len(tb):
+                nxt = tb[ib]
+                logs.append(f"🔄 {owner_b_name} は **{nxt.pet.name}**（{element_label(nxt.stats.element)}）を繰り出した！（残り {len(tb) - ib}匹）")
+
+    rem_a = sum(1 for u in ta if u.hp > 0)
+    rem_b = sum(1 for u in tb if u.hp > 0)
+    if rem_a > rem_b:
+        w, l = owner_a_id, owner_b_id
+    elif rem_b > rem_a:
+        w, l = owner_b_id, owner_a_id
+    else:
+        hp_a = sum(u.hp for u in ta)
+        hp_b = sum(u.hp for u in tb)
+        w, l = (owner_a_id, owner_b_id) if hp_a >= hp_b else (owner_b_id, owner_a_id)
+
+    return TeamPvpResult(
+        winner_id=w, loser_id=l, turns=turn,
+        remaining_a=rem_a, total_a=len(ta),
+        remaining_b=rem_b, total_b=len(tb),
+        logs=logs,
+    )
+
+
+@dataclass(frozen=True)
+class TagPvpResult:
+    winning_team: str  # "A" | "B"
+    turns: int
+    remaining_a: int
+    total_a: int
+    remaining_b: int
+    total_b: int
+    logs: list[str]
+
+
+def simulate_tag_pvp_battle(
+    team_a_entries: list[tuple[int, str, list[Pet], str | None, str | None, int, dict[str, int] | None]],
+    team_b_entries: list[tuple[int, str, list[Pet], str | None, str | None, int, dict[str, int] | None]],
+) -> TagPvpResult:
+    """2on2 タッグバトル：チームA（2人）vs チームB（2人）。場に出ている全ペットがすばやさ順に行動し、
+    倒れたら各プレイヤーの控えを自動繰り出し。先に相手チームのペットを全滅させたチームの勝利！
+    """
+    from utils.pet_elements import element_effectiveness_tag, element_label, element_multiplier
+
+    def _init_side(entries) -> list[list[_TeamUnit]]:
+        queues: list[list[_TeamUnit]] = []
+        for oid, oname, plist, eq, jk, jlv, sks in entries:
+            q: list[_TeamUnit] = []
+            for p in plist[:2]:
+                st = compute_combat_stats(p, eq, job_key=jk, job_level=jlv, equipped_skills=sks)
+                q.append(_TeamUnit(oid, oname, p, st, st.max_hp, st.max_hp, barrier=int(round(st.max_hp * st.barrier_ratio))))
+            if q:
+                queues.append(q)
+        return queues
+
+    qa = _init_side(team_a_entries)
+    qb = _init_side(team_b_entries)
+    idx_a = [0] * len(qa)
+    idx_b = [0] * len(qb)
+
+    def _active_units(queues, idxs) -> list[tuple[int, _TeamUnit]]:
+        return [(pi, queues[pi][idxs[pi]]) for pi in range(len(queues)) if idxs[pi] < len(queues[pi]) and queues[pi][idxs[pi]].hp > 0]
+
+    logs: list[str] = ["⚔️ **2on2 タッグバトル開始！**（すばやさ順・5属性相性適用）"]
+    turn = 0
+    for turn in range(1, 36):
+        act_a = _active_units(qa, idx_a)
+        act_b = _active_units(qb, idx_b)
+        if not act_a or not act_b:
+            break
+
+        # 全アクティブペットをすばやさ降順（同値ランダム）で並べる
+        all_actors: list[tuple[str, int, _TeamUnit]] = (
+            [("A", pi, u) for pi, u in act_a] + [("B", pi, u) for pi, u in act_b]
+        )
+        all_actors.sort(key=lambda item: (item[2].stats.spd, random.random()), reverse=True)
+
+        for side, _pi, atk_u in all_actors:
+            if atk_u.hp <= 0:
+                continue
+            opp_active = _active_units(qb, idx_b) if side == "A" else _active_units(qa, idx_a)
+            if not opp_active:
+                break
+            if atk_u.stun:
+                atk_u.stun = False
+                logs.append(f"T{turn}: ⚡ **{atk_u.pet.name}** はスタンして動けない！")
+                continue
+
+            # 有利属性を優先してターゲット選択
+            opp_units = [u for _, u in opp_active]
+            opp_units.sort(key=lambda t: (element_multiplier(atk_u.stats.element, t.stats.element), -t.hp), reverse=True)
+            def_u = opp_units[0] if random.random() < 0.75 else random.choice(opp_units)
+
+            use_skill = (turn % 3 == 0) or (random.random() < 0.22)
+            el_m = element_multiplier(atk_u.stats.element, def_u.stats.element)
+            mult = (1.55 if use_skill else 1.0) * el_m
+            eff_atk = int(round(atk_u.stats.atk * (0.82 if atk_u.burn > 0 else 1.0)))
+            dmg, is_crit = _calc_damage(eff_atk, def_u.stats.defense, atk_u.stats.crit_rate, multiplier=mult)
+
+            notes: list[str] = []
+            el_tag = element_effectiveness_tag(el_m)
+            if el_tag:
+                notes.append(el_tag)
+            hp_dmg = dmg
+            if def_u.barrier > 0:
+                ab = min(def_u.barrier, hp_dmg)
+                def_u.barrier -= ab
+                hp_dmg -= ab
+                notes.append(f"🔰障壁-{ab}")
+            def_u.hp = max(0, def_u.hp - hp_dmg)
+            if atk_u.stats.lifesteal_rate > 0 and dmg > 0:
+                dr = max(6, int(round(dmg * atk_u.stats.lifesteal_rate)))
+                atk_u.hp = min(atk_u.max_hp, atk_u.hp + dr)
+                notes.append(f"🩸吸血+{dr}")
+            if def_u.stats.reflect_rate > 0 and dmg > 0 and def_u.hp > 0:
+                rf = max(5, int(round(dmg * def_u.stats.reflect_rate)))
+                atk_u.hp = max(0, atk_u.hp - rf)
+                notes.append(f"🪞反射-{rf}")
+            if def_u.hp > 0:
+                res = def_u.stats.status_resist
+                if atk_u.stats.poison_chance > 0 and def_u.poison <= 0 and random.random() < atk_u.stats.poison_chance * (1.0 - res):
+                    def_u.poison = 3
+                    notes.append("☠️猛毒")
+                if atk_u.stats.burn_chance > 0 and def_u.burn <= 0 and random.random() < atk_u.stats.burn_chance * (1.0 - res):
+                    def_u.burn = 3
+                    notes.append("🔥火傷")
+                if atk_u.stats.stun_chance > 0 and not def_u.stun and def_u.stun_cd <= 0 and random.random() < atk_u.stats.stun_chance * (1.0 - res):
+                    def_u.stun = True
+                    def_u.stun_cd = 2
+                    notes.append("⚡スタン")
+
+            tag = "🅰️" if side == "A" else "🅱️"
+            crit_tag = " 💥会心!" if is_crit else ""
+            ntxt = f"（{' / '.join(notes)}）" if notes else ""
+            act = f"{atk_u.stats.skill_emoji}『{atk_u.stats.skill_name}』" if use_skill else "⚔️攻撃"
+            logs.append(f"T{turn}: {tag}**{atk_u.pet.name}** の{act} → **{def_u.pet.name}** に **{dmg}**{crit_tag}{ntxt}（残HP {def_u.hp}）")
+
+        # ターン終了時：リジェネ＆毒・火傷＆控え交代
+        for side_lbl, queues, idxs in (("🅰️", qa, idx_a), ("🅱️", qb, idx_b)):
+            for pi in range(len(queues)):
+                if idxs[pi] >= len(queues[pi]):
+                    continue
+                u = queues[pi][idxs[pi]]
+                if u.hp > 0:
+                    if u.stun_cd > 0:
+                        u.stun_cd -= 1
+                    if u.stats.regen_ratio > 0 and u.hp < u.max_hp:
+                        u.hp = min(u.max_hp, u.hp + max(6, int(round(u.max_hp * u.stats.regen_ratio))))
+                    if u.poison > 0:
+                        u.poison -= 1
+                        u.hp = max(0, u.hp - max(8, int(round(u.max_hp * 0.06))))
+                    if u.burn > 0 and u.hp > 0:
+                        u.burn -= 1
+                        u.hp = max(0, u.hp - max(6, int(round(u.max_hp * 0.05))))
+                if u.hp <= 0:
+                    logs.append(f"💥 {side_lbl}**{u.pet.name}** が倒れた！")
+                    idxs[pi] += 1
+                    if idxs[pi] < len(queues[pi]):
+                        nxt = queues[pi][idxs[pi]]
+                        logs.append(f"🔄 {side_lbl}{nxt.owner_name} は **{nxt.pet.name}**（{element_label(nxt.stats.element)}）を繰り出した！")
+
+    tot_a = sum(len(q) for q in qa)
+    tot_b = sum(len(q) for q in qb)
+    rem_a = sum(1 for q in qa for u in q if u.hp > 0)
+    rem_b = sum(1 for q in qb for u in q if u.hp > 0)
+    if rem_a > rem_b:
+        win = "A"
+    elif rem_b > rem_a:
+        win = "B"
+    else:
+        win = "A" if sum(u.hp for q in qa for u in q) >= sum(u.hp for q in qb for u in q) else "B"
+    return TagPvpResult(winning_team=win, turns=turn, remaining_a=rem_a, total_a=tot_a, remaining_b=rem_b, total_b=tot_b, logs=logs)
 
 
 @dataclass(frozen=True)
@@ -1359,9 +1688,14 @@ class RaidSession:
         action: str,
         *,
         equipped_key: str | None = None,
+        job_key: str | None = None,
+        job_level: int = 1,
+        equipped_skills: dict[str, int] | list[str] | None = None,
         now: float | None = None,
     ) -> tuple[bool, str]:
-        """レイドボスへの行動を処理し、(成功, 結果メッセージ) を返す。"""
+        """レイドボスへの行動を処理し、(成功, 結果メッセージ) を返す（5属性相性対応）。"""
+        from utils.pet_elements import BOSS_ELEMENTS, element_effectiveness_tag, element_multiplier
+
         now = time.time() if now is None else now
         if self.finished:
             return False, "このレイドはすでに終了しています。"
@@ -1371,7 +1705,9 @@ class RaidSession:
             return False, "時間切れでレイドボスは逃げてしまいました…"
 
         uid = pet.user_id
-        stats = compute_combat_stats(pet, equipped_key)
+        stats = compute_combat_stats(
+            pet, equipped_key, job_key=job_key, job_level=job_level, equipped_skills=equipped_skills
+        )
 
         if action == "attack":
             left = 8.0 - (now - self.last_attack.get(uid, 0.0))
@@ -1392,11 +1728,18 @@ class RaidSession:
             self.last_cheer[uid] = now
             mult = 0.65
 
+        boss_el = BOSS_ELEMENTS.get(self.tier_key, "dark")
+        el_m = element_multiplier(stats.element, boss_el)
+        el_tag = element_effectiveness_tag(el_m)
+        mult *= el_m
+
         boost_tag = ""
         if self.buff_next and action in ("attack", "skill"):
             mult *= 1.35
             self.buff_next = False
             boost_tag = "（応援強化！）"
+        if el_tag:
+            boost_tag = f"{boost_tag} {el_tag}".strip()
 
         dmg, is_crit = _calc_damage(stats.atk, self.defense, stats.crit_rate, multiplier=mult)
         dealt = min(self.current_hp, dmg)

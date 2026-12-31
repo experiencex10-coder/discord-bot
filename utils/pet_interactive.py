@@ -60,6 +60,10 @@ class InteractivePvpSession:
     winner_id: int | None = None
     last_logs: list[str] = field(default_factory=list)
     created_at: float = field(default_factory=time.time)
+    team_a: list[PvpFighter] = field(default_factory=list)
+    team_b: list[PvpFighter] = field(default_factory=list)
+    idx_a: int = 0
+    idx_b: int = 0
 
     @classmethod
     def create(
@@ -67,11 +71,11 @@ class InteractivePvpSession:
         guild_id: int,
         challenger_id: int,
         challenger_name: str,
-        pet_a: Pet,
+        pet_a: Pet | list[Pet],
         equip_a: str | None,
         opponent_id: int,
         opponent_name: str,
-        pet_b: Pet,
+        pet_b: Pet | list[Pet],
         equip_b: str | None,
         *,
         battle_time: bool = False,
@@ -82,30 +86,48 @@ class InteractivePvpSession:
         equipped_skills_a: dict[str, int] | list[str] | None = None,
         equipped_skills_b: dict[str, int] | list[str] | None = None,
     ) -> InteractivePvpSession:
-        sa = compute_combat_stats(
-            pet_a, equipped_key=equip_a, job_key=job_a, job_level=job_lv_a, equipped_skills=equipped_skills_a
-        )
-        sb = compute_combat_stats(
-            pet_b, equipped_key=equip_b, job_key=job_b, job_level=job_lv_b, equipped_skills=equipped_skills_b
-        )
-        hp_a = int(round(sa.max_hp * 1.45))
-        hp_b = int(round(sb.max_hp * 1.45))
-        bar_a = int(round(hp_a * sa.barrier_ratio))
-        bar_b = int(round(hp_b * sb.barrier_ratio))
-        fa = PvpFighter(challenger_id, challenger_name, pet_a, sa, hp_a, hp_a, barrier=bar_a)
-        fb = PvpFighter(opponent_id, opponent_name, pet_b, sb, hp_b, hp_b, barrier=bar_b)
-        init_logs = ["⚔️ コマンド読み合いバトル開始！両者コマンドを選んでください！"]
-        if bar_a > 0:
-            init_logs.append(f"🔰 {pet_a.name} は開幕バリア（耐久 {bar_a}）を展開！")
-        if bar_b > 0:
-            init_logs.append(f"🔰 {pet_b.name} は開幕バリア（耐久 {bar_b}）を展開！")
+        from utils.pet_elements import element_label
+
+        list_a = pet_a[:3] if isinstance(pet_a, list) else [pet_a]
+        list_b = pet_b[:3] if isinstance(pet_b, list) else [pet_b]
+
+        def _make_fighter(uid: int, uname: str, p: Pet, eq, jk, jlv, sks) -> PvpFighter:
+            st = compute_combat_stats(p, equipped_key=eq, job_key=jk, job_level=jlv, equipped_skills=sks)
+            hp = int(round(st.max_hp * 1.45))
+            bar = int(round(hp * st.barrier_ratio))
+            return PvpFighter(uid, uname, p, st, hp, hp, barrier=bar)
+
+        team_a = [_make_fighter(challenger_id, challenger_name, p, equip_a, job_a, job_lv_a, equipped_skills_a) for p in list_a]
+        team_b = [_make_fighter(opponent_id, opponent_name, p, equip_b, job_b, job_lv_b, equipped_skills_b) for p in list_b]
+        fa, fb = team_a[0], team_b[0]
+        mode_txt = f"{len(team_a)}vs{len(team_b)} チーム" if (len(team_a) > 1 or len(team_b) > 1) else ""
+        init_logs = [
+            f"⚔️ {mode_txt}コマンド読み合いバトル開始！（すばやさ順＆5属性相性）",
+            f"先発：{fa.pet.name}（{element_label(fa.stats.element)} / 速{fa.stats.spd}） vs {fb.pet.name}（{element_label(fb.stats.element)} / 速{fb.stats.spd}）",
+        ]
+        if fa.barrier > 0:
+            init_logs.append(f"🔰 {fa.pet.name} は開幕バリア（耐久 {fa.barrier}）を展開！")
+        if fb.barrier > 0:
+            init_logs.append(f"🔰 {fb.pet.name} は開幕バリア（耐久 {fb.barrier}）を展開！")
         return cls(
             guild_id=guild_id,
             challenger=fa,
             opponent=fb,
             battle_time=battle_time,
             last_logs=init_logs,
+            team_a=team_a,
+            team_b=team_b,
+            idx_a=0,
+            idx_b=0,
         )
+
+    @property
+    def remaining_a(self) -> int:
+        return sum(1 for f in self.team_a if f.hp > 0) if self.team_a else (1 if self.challenger.hp > 0 else 0)
+
+    @property
+    def remaining_b(self) -> int:
+        return sum(1 for f in self.team_b if f.hp > 0) if self.team_b else (1 if self.opponent.hp > 0 else 0)
 
     def fighter_for(self, user_id: int) -> PvpFighter | None:
         if user_id == self.challenger.user_id:
@@ -118,16 +140,22 @@ class InteractivePvpSession:
         return self.challenger.pending_move is not None and self.opponent.pending_move is not None
 
     def _base_dmg(self, atk_f: PvpFighter, def_f: PvpFighter, mult: float) -> tuple[int, bool]:
+        from utils.pet_elements import element_multiplier
         crit = random.random() < atk_f.stats.crit_rate
+        el_m = element_multiplier(atk_f.stats.element, def_f.stats.element)
         atk_val = atk_f.stats.atk * (0.82 if atk_f.burn_turns > 0 else 1.0)
-        raw = (atk_val * 1.35 * mult - def_f.stats.defense * 0.42) * random.uniform(0.92, 1.12)
+        raw = (atk_val * 1.35 * mult * el_m - def_f.stats.defense * 0.42) * random.uniform(0.92, 1.12)
         if crit:
             raw *= 1.45
         return max(10, int(round(raw))), crit
 
     def _apply_hit_effects(self, atk_f: PvpFighter, def_f: PvpFighter, dmg: int) -> str:
-        """バリア吸収・吸血・反射・状態異常付与を適用して短い注釈文字列を返す。"""
+        """属性相性・バリア吸収・吸血・反射・状態異常付与を適用して短い注釈文字列を返す。"""
+        from utils.pet_elements import element_effectiveness_tag, element_multiplier
         notes: list[str] = []
+        el_tag = element_effectiveness_tag(element_multiplier(atk_f.stats.element, def_f.stats.element))
+        if el_tag:
+            notes.append(el_tag)
         hp_dmg = dmg
         if def_f.barrier > 0:
             ab = min(def_f.barrier, hp_dmg)
@@ -278,22 +306,46 @@ class InteractivePvpSession:
                 f.hp = max(0, f.hp - bd)
                 logs.append(f"🔥 {f.pet.name} は火傷で **{bd}** ダメージ！")
 
-        # 決着判定
-        if a.hp <= 0 and b.hp <= 0:
+        # 決着・控え繰り出し判定（3匹チーム戦対応）
+        from utils.pet_elements import element_label
+
+        if a.hp <= 0:
+            logs.append(f"💥 **{a.pet.name}** が倒れた！")
+            if self.team_a and self.idx_a + 1 < len(self.team_a):
+                self.idx_a += 1
+                self.challenger = self.team_a[self.idx_a]
+                logs.append(
+                    f"🔄 {self.challenger.owner_name} は **{self.challenger.pet.name}**（{element_label(self.challenger.stats.element)}）を繰り出した！（残 {self.remaining_a}/{len(self.team_a)}匹）"
+                )
+        if b.hp <= 0:
+            logs.append(f"💥 **{b.pet.name}** が倒れた！")
+            if self.team_b and self.idx_b + 1 < len(self.team_b):
+                self.idx_b += 1
+                self.opponent = self.team_b[self.idx_b]
+                logs.append(
+                    f"🔄 {self.opponent.owner_name} は **{self.opponent.pet.name}**（{element_label(self.opponent.stats.element)}）を繰り出した！（残 {self.remaining_b}/{len(self.team_b)}匹）"
+                )
+
+        rem_a, rem_b = self.remaining_a, self.remaining_b
+        max_turns = 30 if (len(self.team_a) > 1 or len(self.team_b) > 1) else 15
+        if rem_a <= 0 and rem_b <= 0:
             self.finished = True
             self.winner_id = a.user_id if a.stats.spd >= b.stats.spd else b.user_id
-        elif b.hp <= 0:
+        elif rem_b <= 0:
             self.finished = True
-            self.winner_id = a.user_id
-        elif a.hp <= 0:
+            self.winner_id = self.challenger.user_id
+        elif rem_a <= 0:
             self.finished = True
-            self.winner_id = b.user_id
-        elif self.turn >= 15:
+            self.winner_id = self.opponent.user_id
+        elif self.turn >= max_turns:
             self.finished = True
-            ra = a.hp / max(1, a.max_hp)
-            rb = b.hp / max(1, b.max_hp)
-            self.winner_id = a.user_id if ra >= rb else b.user_id
-            logs.append("⏱️ 15ターン経過！残りHP割合で判定決着！")
+            if rem_a != rem_b:
+                self.winner_id = self.challenger.user_id if rem_a > rem_b else self.opponent.user_id
+            else:
+                ra = self.challenger.hp / max(1, self.challenger.max_hp)
+                rb = self.opponent.hp / max(1, self.opponent.max_hp)
+                self.winner_id = self.challenger.user_id if ra >= rb else self.opponent.user_id
+            logs.append(f"⏱️ {max_turns}ターン経過！残り匹数・HP割合で判定決着！")
 
         self.last_logs = logs
         return logs
@@ -325,6 +377,8 @@ class DungeonEnemy:
     burn_turns: int = 0
     stunned: bool = False
     stun_cd: int = 0
+    element: str = "fire"
+    spd: int = 20
 
 
 @dataclass
@@ -411,11 +465,13 @@ class DungeonExploreSession:
         self.state = "choose_path"
 
     def _spawn_wave_enemy(self, *, elite: bool) -> None:
+        from utils.pet_elements import DUNGEON_ELEMENTS
         waves = self.dungeon_info["waves"]
         idx = min(len(waves) - 1, max(0, self.floor - 1))
         name, emoji, hp, atk, defense = waves[idx]
         mult = 1.25 if elite else 1.0
         ehp = int(round(hp * mult))
+        rec_lv = int(self.dungeon_info.get("rec_level", 1))
         self.enemy = DungeonEnemy(
             name=f"【強敵】{name}" if elite else name,
             emoji=emoji,
@@ -425,11 +481,16 @@ class DungeonExploreSession:
             defense=int(round(defense * mult)),
             is_boss=False,
             is_elite=elite,
+            element=DUNGEON_ELEMENTS.get(self.dungeon_key, "fire"),
+            spd=int(round((14 + rec_lv * 1.1) * mult)),
         )
         self.state = "combat"
 
     def _spawn_boss(self) -> None:
+        from utils.pet_elements import DUNGEON_ELEMENTS, element_label
         name, emoji, hp, atk, defense = self.dungeon_info["boss"]
+        rec_lv = int(self.dungeon_info.get("rec_level", 1))
+        el = DUNGEON_ELEMENTS.get(self.dungeon_key, "fire")
         self.enemy = DungeonEnemy(
             name=name,
             emoji=emoji,
@@ -438,9 +499,11 @@ class DungeonExploreSession:
             atk=atk,
             defense=defense,
             is_boss=True,
+            element=el,
+            spd=int(round(18 + rec_lv * 1.3)),
         )
         self.state = "combat"
-        self.logs = [f"🚨 **最深部（3F）に到達！** ボス {emoji} **{name}** が立ちはだかった！"]
+        self.logs = [f"🚨 **最深部（3F）に到達！** ボス {emoji} **{name}**（{element_label(el)}）が立ちはだかった！"]
 
     def choose_branch(self, idx: int) -> None:
         if self.state != "choose_path" or not (0 <= idx < len(self.branches)):
@@ -509,10 +572,48 @@ class DungeonExploreSession:
         if action == "special" and self.sp < 50:
             action = "attack"
 
+        from utils.pet_elements import element_effectiveness_tag, element_multiplier
+        p_el_m = element_multiplier(self.stats.element, enemy.element)
+        e_el_m = element_multiplier(enemy.element, self.stats.element)
+        p_el_tag = element_effectiveness_tag(p_el_m)
+        e_el_tag = element_effectiveness_tag(e_el_m)
+
+        # すばやさ順：敵が速い場合は敵先制（ぼうぎょ時は防御優先）
+        enemy_first = (action != "guard") and (enemy.spd > self.stats.spd)
+        enemy_acted = False
+        if enemy_first:
+            enemy_acted = True
+            if enemy.stunned:
+                enemy.stunned = False
+                logs.append(f"⚡ **{enemy.name}** はスタンして動けない！")
+            else:
+                eff_eatk = enemy.atk * (0.82 if enemy.burn_turns > 0 else 1.0)
+                raw_e = (eff_eatk * 1.12 * e_el_m - self.stats.defense * 0.42) * random.uniform(0.88, 1.14)
+                edmg = max(8, int(round(raw_e)))
+                hp_dmg = edmg
+                def_notes: list[str] = [e_el_tag] if e_el_tag else []
+                if self.barrier > 0:
+                    ab = min(self.barrier, hp_dmg)
+                    self.barrier -= ab
+                    hp_dmg -= ab
+                    def_notes.append(f"🔰障壁吸収-{ab}")
+                self.hp = max(0, self.hp - hp_dmg)
+                if self.stats.reflect_rate > 0 and edmg > 0:
+                    ref = max(6, int(round(edmg * self.stats.reflect_rate)))
+                    enemy.hp = max(0, enemy.hp - ref)
+                    def_notes.append(f"🪞反射{ref}")
+                dnote = f"（{' / '.join(def_notes)}）" if def_notes else ""
+                logs.append(f"💨 **先制！** {enemy.emoji} **{enemy.name}** の攻撃！ **{edmg}** ダメージ！{dnote}")
+                if self.hp <= 0:
+                    self.state = "defeated"
+                    logs.append(f"💀 **{self.pet.name}** は力尽きた… ダンジョンから撤退した。")
+                    self.logs = logs
+                    return
+
         dealt = 0
         if action == "attack":
             crit = random.random() < self.stats.crit_rate
-            raw = (self.stats.atk * 1.32 * self.atk_buff - enemy.defense * 0.38) * random.uniform(0.92, 1.12)
+            raw = (self.stats.atk * 1.32 * self.atk_buff * p_el_m - enemy.defense * 0.38) * random.uniform(0.92, 1.12)
             if crit:
                 raw *= 1.5
             dmg = max(12, int(round(raw)))
@@ -520,14 +621,16 @@ class DungeonExploreSession:
             enemy.hp = max(0, enemy.hp - dmg)
             self.sp = min(100, self.sp + 35)
             tag = "💥会心！" if crit else ""
-            logs.append(f"⚔️ **{self.pet.name}** の攻撃！ {tag}**{dmg}** ダメージ！")
+            et = f" {p_el_tag}" if p_el_tag else ""
+            logs.append(f"⚔️ **{self.pet.name}** の攻撃！ {tag}**{dmg}** ダメージ！{et}")
         elif action == "special":
             self.sp = max(0, self.sp - 50)
-            raw = (self.stats.atk * 2.15 * self.atk_buff - enemy.defense * 0.25) * random.uniform(0.96, 1.15)
+            raw = (self.stats.atk * 2.15 * self.atk_buff * p_el_m - enemy.defense * 0.25) * random.uniform(0.96, 1.15)
             dmg = max(25, int(round(raw)))
             dealt = dmg
             enemy.hp = max(0, enemy.hp - dmg)
-            logs.append(f"{self.stats.skill_emoji} 必殺技『**{self.stats.skill_name}**』！ **{dmg}** の大ダメージ！")
+            et = f" {p_el_tag}" if p_el_tag else ""
+            logs.append(f"{self.stats.skill_emoji} 必殺技『**{self.stats.skill_name}**』！ **{dmg}** の大ダメージ！{et}")
         elif action == "guard":
             guarding = True
             self.sp = min(100, self.sp + 35)
@@ -582,18 +685,20 @@ class DungeonExploreSession:
             self.logs = logs + self.logs
             return
 
-        # 敵の反撃
-        if enemy.stunned:
+        # 敵の反撃（敵がまだ行動していない場合のみ）
+        if enemy_acted:
+            pass
+        elif enemy.stunned:
             enemy.stunned = False
             logs.append(f"⚡ **{enemy.name}** はスタンして動けない！")
         else:
             eff_eatk = enemy.atk * (0.82 if enemy.burn_turns > 0 else 1.0)
-            raw_e = (eff_eatk * 1.12 - self.stats.defense * 0.42) * random.uniform(0.88, 1.14)
+            raw_e = (eff_eatk * 1.12 * e_el_m - self.stats.defense * 0.42) * random.uniform(0.88, 1.14)
             if guarding:
                 raw_e *= 0.45
             edmg = max(8, int(round(raw_e)))
             hp_dmg = edmg
-            def_notes: list[str] = []
+            def_notes: list[str] = [e_el_tag] if e_el_tag else []
             if self.barrier > 0:
                 ab = min(self.barrier, hp_dmg)
                 self.barrier -= ab

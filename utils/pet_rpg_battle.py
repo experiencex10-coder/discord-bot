@@ -129,6 +129,8 @@ class RpgPartyMember:
     poison_chance: float = 0.0
     burn_chance: float = 0.0
     stun_chance: float = 0.0
+    spd: int = 20
+    element: str = "fire"
 
     @property
     def alive(self) -> bool:
@@ -187,6 +189,8 @@ def build_party_member(
         poison_chance=stats.poison_chance,
         burn_chance=stats.burn_chance,
         stun_chance=stats.stun_chance,
+        spd=stats.spd,
+        element=stats.element,
     )
 
 
@@ -290,8 +294,15 @@ class RpgBattleSession:
         for m in self.party:
             m.guarding = False
 
-        # 1. パーティ側の行動
-        for idx, m in enumerate(self.party):
+        # 1. パーティ側の行動（すばやさが速い順＆属性相性適用）
+        from utils.pet_elements import BOSS_ELEMENTS, element_multiplier
+        boss_el = BOSS_ELEMENTS.get(self.boss_key, "dark")
+        party_order = sorted(
+            enumerate(self.party),
+            key=lambda pair: (pair[1].spd, random.random()),
+            reverse=True,
+        )
+        for idx, m in party_order:
             if not m.alive:
                 m.pending_action = None
                 continue
@@ -299,7 +310,8 @@ class RpgBattleSession:
             m.pending_action = None
             kind, detail = action
 
-            atk_mult = 1.30 if self.buff_atk_turns > 0 else 1.0
+            el_m = element_multiplier(m.element, boss_el)
+            atk_mult = (1.30 if self.buff_atk_turns > 0 else 1.0) * el_m
 
             if kind == "guard":
                 used_heal_or_buff = True
@@ -442,7 +454,8 @@ class RpgBattleSession:
             damages: list[int] = []
             reflected_total = 0
             for t in targets:
-                raw = boss_atk * mult * random.uniform(0.88, 1.15) - t.defense * 0.28
+                b_el_m = element_multiplier(boss_el, t.element)
+                raw = boss_atk * mult * b_el_m * random.uniform(0.88, 1.15) - t.defense * 0.28
                 if self.buff_def_turns > 0:
                     raw *= 0.65
                 if t.guarding:
