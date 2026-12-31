@@ -9,13 +9,13 @@ from dataclasses import dataclass
 MAX_EQUIP_SKILLS = 3
 MAX_SKILL_LEVEL = 5
 
-# スキルLvごとの効果倍率（Lv.1=1.0倍 〜 Lv.5=2.0倍）
+# スキルLvごとの効果倍率（Lv.1=1.0倍 〜 Lv.5=1.6倍）
 SKILL_LEVEL_MULTS: dict[int, float] = {
     1: 1.00,
-    2: 1.25,
-    3: 1.50,
-    4: 1.75,
-    5: 2.00,
+    2: 1.15,
+    3: 1.30,
+    4: 1.45,
+    5: 1.60,
 }
 
 JOB_FAMILY_LABELS: dict[str, str] = {
@@ -105,35 +105,35 @@ PET_SKILLS: dict[str, PetSkillDef] = {
     ),
     "star_aura": PetSkillDef(
         "star_aura", "星導の覇気", "👑", "passive", 6,
-        "全ステータス +10% / 会心率 +5%", category="general", upgrade_sp_cost=2,
-        hp_mult=0.10, atk_mult=0.10, def_mult=0.10, spd_mult=0.10, crit_bonus=0.05,
+        "全ステータス +7% / 会心率 +4%", category="general", upgrade_sp_cost=2,
+        hp_mult=0.07, atk_mult=0.07, def_mult=0.07, spd_mult=0.07, crit_bonus=0.04,
     ),
     "thunder_edge": PetSkillDef(
         "thunder_edge", "雷光閃・サンダーエッジ", "⚡", "active", 4,
-        "攻撃+8% / 素早さ+8% / 必殺技進化『雷光閃・サンダーエッジ』",
+        "攻撃+7% / 素早さ+7% / 必殺技進化『雷光閃・サンダーエッジ』",
         category="general", upgrade_sp_cost=1,
-        atk_mult=0.08, spd_mult=0.08,
+        atk_mult=0.07, spd_mult=0.07,
         override_skill_name="雷光閃・サンダーエッジ", override_skill_emoji="⚡",
     ),
     "blizzard_nova": PetSkillDef(
         "blizzard_nova", "絶対零度・ブリザードノヴァ", "❄️", "active", 5,
-        "攻撃+10% / 防御+8% / 必殺技進化『絶対零度・ブリザードノヴァ』",
+        "攻撃+8% / 防御+7% / 必殺技進化『絶対零度・ブリザードノヴァ』",
         category="general", upgrade_sp_cost=2,
-        atk_mult=0.10, def_mult=0.08,
+        atk_mult=0.08, def_mult=0.07,
         override_skill_name="絶対零度・ブリザードノヴァ", override_skill_emoji="❄️",
     ),
     "eclipse_dance": PetSkillDef(
         "eclipse_dance", "月影乱舞・エクリプスダンス", "🌙", "active", 5,
-        "素早さ+12% / 会心+10% / 必殺技進化『月影乱舞・エクリプスダンス』",
+        "素早さ+10% / 会心+7% / 必殺技進化『月影乱舞・エクリプスダンス』",
         category="general", upgrade_sp_cost=2,
-        spd_mult=0.12, crit_bonus=0.10,
+        spd_mult=0.10, crit_bonus=0.07,
         override_skill_name="月影乱舞・エクリプスダンス", override_skill_emoji="🌙",
     ),
     "starlight_end": PetSkillDef(
         "starlight_end", "星天極光・スターライトエンド", "🌟", "active", 8,
-        "HP+12% / 攻撃+16% / 会心+10% / 奥義『星天極光・スターライトエンド』",
+        "HP+8% / 攻撃+11% / 会心+6% / 奥義『星天極光・スターライトエンド』",
         category="general", upgrade_sp_cost=2,
-        hp_mult=0.12, atk_mult=0.16, crit_bonus=0.10,
+        hp_mult=0.08, atk_mult=0.11, crit_bonus=0.06,
         override_skill_name="星天極光・スターライトエンド", override_skill_emoji="🌟",
     ),
     # =========================================================================
@@ -141,92 +141,92 @@ PET_SKILLS: dict[str, PetSkillDef] = {
     # =========================================================================
     "hero_oath": PetSkillDef(
         "hero_oath", "聖剣の誓い", "⚔️", "passive", 4,
-        "【勇者系専用】攻撃+12% / 毎ターンHP+6%自動回復（リジェネ）",
+        "【勇者系専用】攻撃+9% / 毎ターンHP+4%自動回復（リジェネ）",
         category="job", upgrade_sp_cost=1, job_family="hero",
-        atk_mult=0.12, regen_ratio=0.06,
+        atk_mult=0.09, regen_ratio=0.04,
     ),
     "hero_radiance": PetSkillDef(
         "hero_radiance", "王者の威光・グランドクロス", "🌟", "active", 6,
-        "【勇者系専用】攻撃+14% / 会心+6% / 火傷付与20% / 必殺技進化",
+        "【勇者系専用】攻撃+10% / 会心+5% / 火傷付与16% / 必殺技進化",
         category="job", upgrade_sp_cost=2, job_family="hero",
-        atk_mult=0.14, crit_bonus=0.06, burn_chance=0.20,
+        atk_mult=0.10, crit_bonus=0.05, burn_chance=0.16,
         override_skill_name="王者の威光・グランドクロス", override_skill_emoji="🌟",
     ),
     "warrior_counter": PetSkillDef(
         "warrior_counter", "不屈の反撃", "🛡️", "passive", 4,
-        "【戦士系専用】防御+15% / 被ダメの18%を相手へ反射",
+        "【戦士系専用】防御+11% / 被ダメの13%を相手へ反射",
         category="job", upgrade_sp_cost=1, job_family="warrior",
-        def_mult=0.15, reflect_rate=0.18,
+        def_mult=0.11, reflect_rate=0.13,
     ),
     "warrior_bloodlust": PetSkillDef(
         "warrior_bloodlust", "修羅の血気", "🩸", "passive", 5,
-        "【戦士系専用】攻撃+12% / 与ダメの15%をHP吸収（吸血）",
+        "【戦士系専用】攻撃+9% / 与ダメの11%をHP吸収（吸血）",
         category="job", upgrade_sp_cost=2, job_family="warrior",
-        atk_mult=0.12, lifesteal_rate=0.15,
+        atk_mult=0.09, lifesteal_rate=0.11,
     ),
     "priest_barrier": PetSkillDef(
         "priest_barrier", "聖域の絶対障壁", "🔰", "passive", 4,
-        "【僧侶系専用】防御+10% / 開幕に最大HP22%分のバリア展開",
+        "【僧侶系専用】防御+8% / 開幕に最大HP15%分のバリア展開",
         category="job", upgrade_sp_cost=1, job_family="priest",
-        def_mult=0.10, barrier_ratio=0.22,
+        def_mult=0.08, barrier_ratio=0.15,
     ),
     "priest_blessing": PetSkillDef(
         "priest_blessing", "天界の祝福", "🕊️", "passive", 5,
-        "【僧侶系専用】最大HP+10% / 毎ターンHP+9%回復 / 状態異常耐性+45%",
+        "【僧侶系専用】最大HP+8% / 毎ターンHP+6%回復 / 状態異常耐性+35%",
         category="job", upgrade_sp_cost=2, job_family="priest",
-        hp_mult=0.10, regen_ratio=0.09, status_resist=0.45,
+        hp_mult=0.08, regen_ratio=0.06, status_resist=0.35,
     ),
     "mage_burn": PetSkillDef(
         "mage_burn", "紅蓮の業火", "🔥", "passive", 4,
-        "【魔法使い系専用】攻撃+12% / 攻撃時32%で火傷付与（継続ダメ＋敵火力低下）",
+        "【魔法使い系専用】攻撃+9% / 攻撃時24%で火傷付与（継続ダメ＋敵火力低下）",
         category="job", upgrade_sp_cost=1, job_family="mage",
-        atk_mult=0.12, burn_chance=0.32,
+        atk_mult=0.09, burn_chance=0.24,
     ),
     "mage_chrono": PetSkillDef(
         "mage_chrono", "時空の呪縛", "⏳", "passive", 6,
-        "【魔法使い系専用】素早さ+14% / 攻撃時20%でスタン（1T行動不能）",
+        "【魔法使い系専用】素早さ+10% / 攻撃時14%でスタン（1T行動不能）",
         category="job", upgrade_sp_cost=2, job_family="mage",
-        spd_mult=0.14, stun_chance=0.20,
+        spd_mult=0.10, stun_chance=0.14,
     ),
     # =========================================================================
     # 3. ダンジョン限定「スキル書」秘伝スキル（全6種）
     # =========================================================================
     "vampire_fang": PetSkillDef(
-        "vampire_fang", "紅月の吸血牙", "🩸", "passive", 2,
-        "【秘伝書】攻撃+8% / 与ダメの18%をHP吸収（吸血）",
+        "vampire_fang", "紅月の吸血牙", "🩸", "passive", 3,
+        "【秘伝書】攻撃+6% / 与ダメの12%をHP吸収（吸血）",
         category="book", upgrade_sp_cost=1, required_book="book_vampire",
-        atk_mult=0.08, lifesteal_rate=0.18,
+        atk_mult=0.06, lifesteal_rate=0.12,
     ),
     "aegis_barrier": PetSkillDef(
-        "aegis_barrier", "古代の星盾バリア", "🔰", "passive", 2,
-        "【秘伝書】防御+10% / 開幕に最大HP25%分のダメージ吸収バリア",
+        "aegis_barrier", "古代の星盾バリア", "🔰", "passive", 3,
+        "【秘伝書】防御+8% / 開幕に最大HP16%分のダメージ吸収バリア",
         category="book", upgrade_sp_cost=1, required_book="book_aegis",
-        def_mult=0.10, barrier_ratio=0.25,
+        def_mult=0.08, barrier_ratio=0.16,
     ),
     "venom_blade": PetSkillDef(
-        "venom_blade", "紫煙の猛毒刃", "☠️", "passive", 2,
-        "【秘伝書】攻撃+8% / 攻撃時36%で猛毒付与（毎T継続ダメージ）",
+        "venom_blade", "紫煙の猛毒刃", "☠️", "passive", 3,
+        "【秘伝書】攻撃+6% / 攻撃時26%で猛毒付与（毎T継続ダメージ）",
         category="book", upgrade_sp_cost=1, required_book="book_venom",
-        atk_mult=0.08, poison_chance=0.36,
+        atk_mult=0.06, poison_chance=0.26,
     ),
     "thunder_chain": PetSkillDef(
-        "thunder_chain", "天罰の雷鎖", "⚡", "passive", 3,
-        "【秘伝書】会心+8% / 攻撃時22%でスタン（1T行動不能）",
+        "thunder_chain", "天罰の雷鎖", "⚡", "passive", 4,
+        "【秘伝書】会心+5% / 攻撃時14%でスタン（1T行動不能）",
         category="book", upgrade_sp_cost=2, required_book="book_paralysis",
-        crit_bonus=0.08, stun_chance=0.22,
+        crit_bonus=0.05, stun_chance=0.14,
     ),
     "mirror_reflect": PetSkillDef(
-        "mirror_reflect", "月鏡の反射結界", "🪞", "passive", 3,
-        "【秘伝書】防御+12% / 被ダメの22%を相手へ反射",
+        "mirror_reflect", "月鏡の反射結界", "🪞", "passive", 4,
+        "【秘伝書】防御+9% / 被ダメの15%を相手へ反射",
         category="book", upgrade_sp_cost=2, required_book="book_reflect",
-        def_mult=0.12, reflect_rate=0.22,
+        def_mult=0.09, reflect_rate=0.15,
     ),
     "genesis_aura": PetSkillDef(
-        "genesis_aura", "創世の光輪・ジェネシスオーラ", "👑", "active", 4,
-        "【秘伝書】全ステ+12% / 吸血+12% / 開幕バリア18% / 究極奥義解放",
+        "genesis_aura", "創世の光輪・ジェネシスオーラ", "👑", "active", 6,
+        "【秘伝書】全ステ+7% / 会心+4% / 吸血7% / 開幕障壁10% / 必殺技進化",
         category="book", upgrade_sp_cost=2, required_book="book_genesis",
-        hp_mult=0.12, atk_mult=0.12, def_mult=0.12, spd_mult=0.12, crit_bonus=0.06,
-        lifesteal_rate=0.12, barrier_ratio=0.18,
+        hp_mult=0.07, atk_mult=0.07, def_mult=0.07, spd_mult=0.07, crit_bonus=0.04,
+        lifesteal_rate=0.07, barrier_ratio=0.10,
         override_skill_name="創世の光輪・ジェネシスオーラ", override_skill_emoji="👑",
     ),
 }
@@ -321,13 +321,13 @@ def format_skill_effect(sk: PetSkillDef, level: int = 1) -> str:
     if sk.reflect_rate:
         parts.append(f"反射{int(round(sk.reflect_rate * m * 100))}%")
     if sk.poison_chance:
-        parts.append(f"猛毒{min(85, int(round(sk.poison_chance * m * 100)))}%")
+        parts.append(f"猛毒{min(60, int(round(sk.poison_chance * m * 100)))}%")
     if sk.burn_chance:
-        parts.append(f"火傷{min(85, int(round(sk.burn_chance * m * 100)))}%")
+        parts.append(f"火傷{min(60, int(round(sk.burn_chance * m * 100)))}%")
     if sk.stun_chance:
-        parts.append(f"スタン{min(55, int(round(sk.stun_chance * m * 100)))}%")
+        parts.append(f"スタン{min(30, int(round(sk.stun_chance * m * 100)))}%")
     if sk.status_resist:
-        parts.append(f"異常耐性{min(90, int(round(sk.status_resist * m * 100)))}%")
+        parts.append(f"異常耐性{min(75, int(round(sk.status_resist * m * 100)))}%")
     if sk.override_skill_name:
         parts.append(f"必殺『{sk.override_skill_name}』")
     return " / ".join(parts) if parts else sk.desc
