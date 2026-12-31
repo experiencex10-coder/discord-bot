@@ -53,6 +53,7 @@ EXTENSIONS = (
     "cogs.bgm",
     "cogs.warnings",
     "cogs.pet_endgame",
+    "cogs.newyear_event",
 )
 
 
