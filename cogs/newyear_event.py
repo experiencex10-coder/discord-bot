@@ -19,16 +19,10 @@ from utils.newyear_event import (
     current_event_year,
     next_new_year_jst,
     render_happy_newyear_banner,
-    render_newyear_card,
 )
 from utils.pets import PetStore
 
 logger = logging.getLogger("discord_bot")
-
-CARD_STYLE_CHOICES = [
-    app_commands.Choice(name="✨ 今年もありがとうカード（夜空×金）", value="thanks"),
-    app_commands.Choice(name="🎍 謹賀新年・年賀状カード（紅白×金）", value="nengajo"),
-]
 
 
 class NewYearBoardModal(discord.ui.Modal, title="🎍 今年のありがとう＆来年の抱負"):
@@ -151,7 +145,7 @@ class NewYearEventCog(commands.GroupCog, group_name="newyear", group_description
                         f"昨年はたくさんの思い出をありがとうございました！\n"
                         f"**{target_year}年** も『**{guild.name}**』をどうぞよろしくお願いいたします！🎆\n\n"
                         "🧧 `/newyear otoshidama` でお年玉＆新春おみくじを受け取れます！\n"
-                        "🎴 `/newyear card` で大切な仲間へ年賀状・感謝カードを送ろう！"
+                        "🎴 `/newyear_card` で大切な仲間へ年賀状を送ろう！"
                     ),
                     color=0xFFD700,
                 )
@@ -171,56 +165,6 @@ class NewYearEventCog(commands.GroupCog, group_name="newyear", group_description
     @_countdown_loop.before_loop
     async def _before_countdown(self) -> None:
         await self.bot.wait_until_ready()
-
-    @app_commands.command(name="card", description="「今年もありがとう／来年もよろしく」感謝カード・年賀状画像を贈ります")
-    @app_commands.describe(
-        target="カードを贈る相手",
-        message="感謝や新年のメッセージ（200文字まで）",
-        style="カードのデザイン",
-    )
-    @app_commands.choices(style=CARD_STYLE_CHOICES)
-    @app_commands.guild_only()
-    async def card(
-        self,
-        interaction: discord.Interaction,
-        target: discord.Member,
-        message: str,
-        style: app_commands.Choice[str] | None = None,
-    ) -> None:
-        assert interaction.guild is not None
-        if target.bot:
-            await interaction.response.send_message("Bot にはカードを贈れません。", ephemeral=True)
-            return
-        await interaction.response.defer()
-        st = style.value if style else "thanks"
-        png = await asyncio.to_thread(
-            render_newyear_card,
-            interaction.user.display_name,
-            target.display_name,
-            message[:200],
-            style=st,
-            guild_name=interaction.guild.name,
-        )
-        self.rooms.add_coins(interaction.guild.id, interaction.user.id, 150)
-        if target.id != interaction.user.id:
-            self.rooms.add_coins(interaction.guild.id, target.id, 100)
-
-        title = "🎍 謹賀新年・年賀状が届きました！" if st == "nengajo" else "✨ 「今年もありがとう」カードが届きました！"
-        embed = discord.Embed(
-            title=title,
-            description=(
-                f"{interaction.user.mention} さんから {target.mention} さんへ 💌\n"
-                f"お祝いボーナス：送信 **🪙+150** ／ 受信 **🪙+100**"
-            ),
-            color=0xE74C3C if st == "nengajo" else 0xF1C40F,
-        )
-        fname = f"newyear_card_{interaction.id}.png"
-        embed.set_image(url=f"attachment://{fname}")
-        await interaction.followup.send(
-            content=f"{target.mention}",
-            embed=embed,
-            file=discord.File(io.BytesIO(png), filename=fname),
-        )
 
     @app_commands.command(name="otoshidama", description="お正月限定のお年玉（コイン・ペットのエサ・新春おみくじ）を受け取ります")
     @app_commands.guild_only()
@@ -295,7 +239,7 @@ class NewYearEventCog(commands.GroupCog, group_name="newyear", group_description
                 title=f"🎍✨ あけましておめでとうございます！ {ev_year} ✨🎍",
                 description=(
                     f"今年もありがとうございました！来年も『**{interaction.guild.name}**』をよろしくお願いします！🎆\n"
-                    "🧧 `/newyear otoshidama` でお年玉・🎴 `/newyear card` で感謝カードを送れます！"
+                    "🧧 `/newyear otoshidama` でお年玉・🎴 `/newyear_card` で年賀状を送れます！"
                 ),
                 color=0xFFD700,
             )
@@ -313,7 +257,7 @@ class NewYearEventCog(commands.GroupCog, group_name="newyear", group_description
             description=(
                 f"年越しまで…… **<t:{ts}:R>**（<t:{ts}:F>）\n\n"
                 f"0:00 ちょうどにこのチャンネルへ **特製『謹賀新年 {target_dt.year}』バナー** とお祝いメッセージを自動投稿します！🎆\n"
-                "それまでの間、`/newyear board` や `/newyear card` で今年の「ありがとう」を伝え合いましょう！"
+                "それまでの間、`/newyear board` や `/newyear_card` で今年の「ありがとう」を伝え合いましょう！"
             ),
             color=0xF1C40F,
         )
