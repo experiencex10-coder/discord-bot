@@ -1,7 +1,8 @@
-"""ユーザー同士でクリスマスカードを送る。"""
+"""ユーザー同士で年賀状カードを送る（旧クリスマスカード機能を年賀状仕様へ切替）。"""
 
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
 
@@ -18,21 +19,12 @@ MESSAGE_LIMIT = 80
 
 
 class ChristmasCardCog(commands.Cog):
-    """クリスマスカード送信を管理するCog。"""
+    """年賀状カード送信を管理するCog。"""
 
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
 
-    @app_commands.command(
-        name="christmas_card",
-        description="ほかのメンバーにクリスマスカードを送ります",
-    )
-    @app_commands.describe(
-        user="カードを送る相手",
-        message="カードの To のところに書くメッセージ",
-    )
-    @app_commands.guild_only()
-    async def christmas_card(
+    async def _send_newyear_card(
         self,
         interaction: discord.Interaction,
         user: discord.Member,
@@ -46,7 +38,7 @@ class ChristmasCardCog(commands.Cog):
             return
         if user.bot:
             await interaction.response.send_message(
-                "Botにはカードを送れません。",
+                "Botには年賀状を送れません。",
                 ephemeral=True,
             )
             return
@@ -85,43 +77,78 @@ class ChristmasCardCog(commands.Cog):
         try:
             avatar_bytes = await sender.display_avatar.replace(size=256, format="png").read()
         except discord.HTTPException:
-            logger.warning("クリスマスカード用のアイコン取得に失敗しました: user=%s", sender.id)
+            logger.warning("年賀状用のアイコン取得に失敗しました: user=%s", sender.id)
             avatar_bytes = None
 
         try:
-            card_bytes = render_christmas_card(
+            card_bytes = await asyncio.to_thread(
+                render_christmas_card,
                 sender_name=sender.display_name,
                 recipient_name=user.display_name,
                 message=text,
                 avatar_bytes=avatar_bytes,
             )
         except OSError:
-            logger.exception("クリスマスカードを描けませんでした")
-            await reply_ephemeral(interaction, "カードを作れませんでした。")
+            logger.exception("年賀状を描けませんでした")
+            await reply_ephemeral(interaction, "年賀状を作れませんでした。")
             return
 
-        filename = "christmas_card.png"
+        filename = "newyear_card.png"
         try:
             await user.send(
-                f"{sender.mention} さんからクリスマスカードが届きました。",
+                f"🎍 {sender.mention} さんから年賀状が届きました！",
                 file=discord.File(io.BytesIO(card_bytes), filename=filename),
             )
         except discord.Forbidden:
             await reply_ephemeral(
                 interaction,
-                f"{user.mention} さんのDMが閉じているため、カードを送れませんでした。",
+                f"{user.mention} さんのDMが閉じているため、年賀状を送れませんでした。",
             )
             return
         except discord.HTTPException:
-            logger.warning("クリスマスカードのDM送信に失敗しました: user=%s", user.id)
-            await reply_ephemeral(interaction, "カードを送れませんでした。")
+            logger.warning("年賀状のDM送信に失敗しました: user=%s", user.id)
+            await reply_ephemeral(interaction, "年賀状を送れませんでした。")
             return
 
         await interaction.followup.send(
-            f"{user.mention} さんにクリスマスカードを送りました。",
+            f"🎍 {user.mention} さんに年賀状を送りました！",
             file=discord.File(io.BytesIO(card_bytes), filename=filename),
             ephemeral=True,
         )
+
+    @app_commands.command(
+        name="newyear_card",
+        description="ほかのメンバーに年賀状（DM）を送ります",
+    )
+    @app_commands.describe(
+        user="年賀状を送る相手",
+        message="カードに書くメッセージ（3行まで・\\nで改行可）",
+    )
+    @app_commands.guild_only()
+    async def newyear_card(
+        self,
+        interaction: discord.Interaction,
+        user: discord.Member,
+        message: str,
+    ) -> None:
+        await self._send_newyear_card(interaction, user, message)
+
+    @app_commands.command(
+        name="christmas_card",
+        description="ほかのメンバーに年賀状（DM）を送ります",
+    )
+    @app_commands.describe(
+        user="年賀状を送る相手",
+        message="カードに書くメッセージ（3行まで・\\nで改行可）",
+    )
+    @app_commands.guild_only()
+    async def christmas_card(
+        self,
+        interaction: discord.Interaction,
+        user: discord.Member,
+        message: str,
+    ) -> None:
+        await self._send_newyear_card(interaction, user, message)
 
 
 async def setup(bot: commands.Bot) -> None:

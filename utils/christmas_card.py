@@ -1,4 +1,4 @@
-"""クリスマスカードに、送り主のアイコンと To / From を載せる。"""
+"""年賀状カード（旧クリスマスカード）に、送り主のアイコンと To / From・メッセージを載せる。"""
 
 from __future__ import annotations
 
@@ -7,30 +7,30 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-CARD_PATH = Path(__file__).resolve().parent.parent / "assets" / "christmas_card.webp"
 from utils.fonts import FONT_JP, FONT_JP_BOLD, load_font
 
-AVATAR_CENTER = (724, 143)
-AVATAR_RADIUS = 46
-NAME_BOX = (786, 124, 970, 160)
-TO_BOX = (476, 300, 936, 330)
-MESSAGE_BOX = (476, 332, 950, 428)
-FROM_BOX = (800, 433, 912, 452)
-MESSAGE_RULES = (361, 391, 421)
-MESSAGE_LEFT = 504
-MESSAGE_RIGHT = 900
-MESSAGE_FONT_SIZE = 17
-MESSAGE_REFS = (
-    (334, 337, 359),
-    (365, 366, 389),
-    (394, 395, 419),
+CARD_PATH = Path(__file__).resolve().parent.parent / "assets" / "newyear_card.webp"
+
+# 1280x720 年賀状テンプレートの実測座標
+AVATAR_CENTER = (711, 157)
+AVATAR_RADIUS = 44
+NAME_BOX = (776, 158, 1020, 196)
+TO_BOX = (696, 286, 1148, 322)
+FROM_BOX = (960, 526, 1154, 562)
+MESSAGE_RULES = (395, 443, 492)
+MESSAGE_BANDS = (
+    (352, 392),
+    (400, 440),
+    (448, 489),
 )
+MESSAGE_LEFT = 704
+MESSAGE_RIGHT = 1138
+MESSAGE_FONT_SIZE = 23
 
 CREAM = (255, 244, 220, 255)
 GOLD = (243, 212, 138, 255)
 WHITE = (248, 252, 250, 255)
 
-_FONT_CACHE: dict[tuple[str, int], ImageFont.FreeTypeFont | ImageFont.ImageFont] = {}
 _CARD_BG: Image.Image | None = None
 
 
@@ -45,28 +45,6 @@ def _card_bg() -> Image.Image:
     return _CARD_BG.copy()
 
 
-def _row_fill(image: Image.Image, y: int, sample_x: int) -> tuple[int, int, int, int]:
-    pixels = image.load()
-    width, height = image.size
-    samples: list[tuple[int, int, int, int]] = []
-    for x in range(max(0, sample_x - 10), min(width, sample_x + 11)):
-        if 0 <= y < height:
-            pixel = pixels[x, y]
-            if pixel[0] + pixel[1] + pixel[2] < 280:
-                samples.append(pixel)
-    if not samples:
-        return (24, 48, 56, 255)
-    samples.sort(key=lambda p: p[0] + p[1] + p[2])
-    return samples[len(samples) // 2]
-
-
-def _cover_box(image: Image.Image, box: tuple[int, int, int, int], sample_x: int) -> None:
-    draw = ImageDraw.Draw(image)
-    x0, y0, x1, y1 = box
-    for y in range(y0, y1):
-        draw.line((x0, y, x1, y), fill=_row_fill(image, y, sample_x))
-
-
 def _lerp_pixel(
     start: tuple[int, int, int, int],
     end: tuple[int, int, int, int],
@@ -75,77 +53,41 @@ def _lerp_pixel(
     return tuple(int(start[i] + (end[i] - start[i]) * t) for i in range(4))
 
 
-def _erase_to_text(image: Image.Image) -> None:
+def _erase_rect_vertical(image: Image.Image, box: tuple[int, int, int, int]) -> None:
+    """矩形内を上下端の背景色で滑らかに補間して元テキストを消去する。"""
     pixels = image.load()
-    x_left, x_right = 482, 688
-    span = x_right - x_left
-    for y in range(307, 325):
-        left = pixels[x_left, y]
-        right = pixels[x_right, y]
-        for x in range(x_left + 1, x_right):
-            pixels[x, y] = _lerp_pixel(left, right, (x - x_left) / span)
+    w, h = image.size
+    x0, y0, x1, y1 = max(0, box[0]), max(1, box[1]), min(w - 1, box[2]), min(h - 2, box[3])
+    top_y = y0 - 1
+    bot_y = y1 + 1
+    span = max(1, bot_y - top_y)
+    for y in range(y0, y1 + 1):
+        t = (y - top_y) / span
+        for x in range(x0, x1 + 1):
+            pixels[x, y] = _lerp_pixel(pixels[x, top_y], pixels[x, bot_y], t)
 
 
-def _erase_message_text(image: Image.Image) -> None:
+def _erase_rect_horizontal(image: Image.Image, box: tuple[int, int, int, int]) -> None:
+    """矩形内を左右端の背景色で滑らかに補間して元テキストを消去する。"""
     pixels = image.load()
-    width, height = image.size
-    x0, x1 = 482, min(width, 910)
-    bands = (
-        (336, 359, 337, 359),
-        (365, 389, 366, 389),
-        (394, 419, 395, 419),
+    w, h = image.size
+    x0, y0, x1, y1 = max(1, box[0]), max(0, box[1]), min(w - 2, box[2]), min(h - 1, box[3])
+    left_x = x0 - 1
+    right_x = x1 + 1
+    span = max(1, right_x - left_x)
+    for y in range(y0, y1 + 1):
+        lp = pixels[left_x, y]
+        rp = pixels[right_x, y]
+        for x in range(x0, x1 + 1):
+            pixels[x, y] = _lerp_pixel(lp, rp, (x - left_x) / span)
+
+
+def _clean_text(text: str) -> str:
+    cleaned = "".join(
+        ch for ch in text
+        if ord(ch) < 0x10000 and not (0x2600 <= ord(ch) <= 0x27BF) and ord(ch) not in (0xFE0E, 0xFE0F, 0x200D)
     )
-    for top_y, bot_y, y0, y1 in bands:
-        span = bot_y - top_y
-        for y in range(y0, y1):
-            if y in MESSAGE_RULES or y >= height or span <= 0:
-                continue
-            t = (y - top_y) / span
-            for x in range(x0, x1):
-                pixels[x, y] = _lerp_pixel(pixels[x, top_y], pixels[x, bot_y], t)
-
-
-def _from_background(pixels, x: int, y: int, x0: int, x1: int) -> tuple[int, int, int, int]:
-    samples: list[tuple[int, int, int, int]] = []
-    for nx in range(max(x0, x - 18), min(x1, x + 19)):
-        if abs(nx - x) < 7:
-            continue
-        samples.append(pixels[nx, y])
-    if not samples:
-        return pixels[x, y]
-    samples.sort(key=lambda p: p[0] + p[1] + p[2])
-    return samples[len(samples) // 2]
-
-
-def _erase_from_text(image: Image.Image) -> None:
-    pixels = image.load()
-    width, height = image.size
-    x0, y0, x1, y1 = FROM_BOX
-    marks: set[tuple[int, int]] = set()
-    for y in range(max(0, y0), min(height, y1)):
-        for x in range(max(0, x0), min(width, x1)):
-            bg = _from_background(pixels, x, y, x0, x1)
-            current = pixels[x, y]
-            if sum(current[:3]) >= sum(bg[:3]) + 40:
-                marks.add((x, y))
-    expanded = set(marks)
-    for x, y in marks:
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
-                expanded.add((x + dx, y + dy))
-    for x, y in expanded:
-        if not (x0 <= x < x1 and y0 <= y < y1 and 0 <= x < width and 0 <= y < height):
-            continue
-        replacement = None
-        for dist in range(1, 24):
-            for nx in (x - dist, x + dist):
-                if x0 <= nx < x1 and (nx, y) not in expanded:
-                    replacement = pixels[nx, y]
-                    break
-            if replacement is not None:
-                break
-        if replacement is not None:
-            pixels[x, y] = replacement
+    return cleaned.strip() or " "
 
 
 def message_lines(message: str) -> list[str] | None:
@@ -153,24 +95,12 @@ def message_lines(message: str) -> list[str] | None:
     draw = ImageDraw.Draw(image)
     font = _font(FONT_JP, MESSAGE_FONT_SIZE)
     max_width = MESSAGE_RIGHT - MESSAGE_LEFT
-    lines = _wrap_text(draw, message, font, max_width, 4)
+    lines = _wrap_text(draw, _clean_text(message), font, max_width, 4)
     if len(lines) > len(MESSAGE_RULES):
         return None
     if any(draw.textlength(line, font=font) > max_width for line in lines):
         return None
     return lines
-
-
-def _cover_name(image: Image.Image, box: tuple[int, int, int, int]) -> None:
-    pixels = image.load()
-    x0, y0, x1, y1 = box
-    width, height = image.size
-    for y in range(max(0, y0), min(height, y1)):
-        fill = _row_fill(image, y, 960)
-        for x in range(max(0, x0), min(width, x1)):
-            r, g, b, _a = pixels[x, y]
-            if r + g + b >= 280:
-                pixels[x, y] = fill
 
 
 def _fit_font(
@@ -238,53 +168,62 @@ def render_christmas_card(
     message: str,
     avatar_bytes: bytes | None,
 ) -> bytes:
+    """年賀状カード画像を生成する（互換性のため関数名を維持）。"""
     image = _card_bg()
     _paste_avatar(image, avatar_bytes)
-    _cover_name(image, NAME_BOX)
-    _erase_to_text(image)
-    _erase_message_text(image)
-    _erase_from_text(image)
+
+    # 元テンプレートの文字部分を背景補間で綺麗に消去
+    _erase_rect_vertical(image, NAME_BOX)
+    _erase_rect_vertical(image, (TO_BOX[0], TO_BOX[1], 985, TO_BOX[3]))
+    for y0, y1 in MESSAGE_BANDS:
+        _erase_rect_vertical(image, (MESSAGE_LEFT - 6, y0, MESSAGE_RIGHT + 8, y1))
+    _erase_rect_horizontal(image, FROM_BOX)
 
     draw = ImageDraw.Draw(image)
-    name_font = _fit_font(draw, sender_name, FONT_JP_BOLD, NAME_BOX[2] - NAME_BOX[0], 28, 16)
-    draw.text((NAME_BOX[0], 132), sender_name, font=name_font, fill=WHITE)
+    sender = _clean_text(sender_name)[:20]
+    recipient = _clean_text(recipient_name)[:22]
 
+    # 上部 FROM / 送り主名
+    name_font = _fit_font(draw, sender, FONT_JP_BOLD, NAME_BOX[2] - NAME_BOX[0], 28, 16)
+    draw.text((NAME_BOX[0] + 4, (NAME_BOX[1] + NAME_BOX[3]) // 2), sender, font=name_font, fill=WHITE, anchor="lm")
+
+    # To: 宛先
     to_label = "To: "
     to_font = _fit_font(
         draw,
-        to_label + recipient_name,
+        to_label + recipient,
         FONT_JP_BOLD,
-        TO_BOX[2] - TO_BOX[0] - 28,
-        22,
-        14,
+        TO_BOX[2] - TO_BOX[0] - 16,
+        24,
+        15,
     )
     label_w = draw.textlength(to_label, font=to_font)
-    draw.text((TO_BOX[0] + 12, 308), to_label, font=to_font, fill=GOLD)
-    draw.text((TO_BOX[0] + 12 + label_w, 308), recipient_name, font=to_font, fill=WHITE)
+    to_y = (TO_BOX[1] + TO_BOX[3]) // 2
+    draw.text((TO_BOX[0] + 8, to_y), to_label, font=to_font, fill=GOLD, anchor="lm")
+    draw.text((TO_BOX[0] + 8 + label_w, to_y), recipient, font=to_font, fill=WHITE, anchor="lm")
 
+    # 本文（最大3行・罫線の少し上に配置）
     message_font = _font(FONT_JP, MESSAGE_FONT_SIZE)
     lines = message_lines(message) or []
     for line, rule_y in zip(lines, MESSAGE_RULES):
-        bbox = draw.textbbox((0, 0), line, font=message_font)
-        text_h = bbox[3] - bbox[1]
-        y = rule_y - 5 - text_h - bbox[1]
-        draw.text((MESSAGE_LEFT, y), line, font=message_font, fill=WHITE)
+        draw.text((MESSAGE_LEFT, rule_y - 9), line, font=message_font, fill=WHITE, anchor="lb")
 
+    # 右下 From: 送り主名
     from_label = "From: "
     from_font = _fit_font(
         draw,
-        from_label + sender_name,
+        from_label + sender,
         FONT_JP_BOLD,
         FROM_BOX[2] - FROM_BOX[0] - 4,
-        20,
-        12,
+        22,
+        14,
     )
-    label_w = draw.textlength(from_label, font=from_font)
-    name_w = draw.textlength(sender_name, font=from_font)
-    from_x = FROM_BOX[2] - label_w - name_w
-    from_y = 433
-    draw.text((from_x, from_y), from_label, font=from_font, fill=GOLD)
-    draw.text((from_x + label_w, from_y), sender_name, font=from_font, fill=WHITE)
+    fl_w = draw.textlength(from_label, font=from_font)
+    fn_w = draw.textlength(sender, font=from_font)
+    from_x = FROM_BOX[2] - 6 - fl_w - fn_w
+    from_y = (FROM_BOX[1] + FROM_BOX[3]) // 2
+    draw.text((from_x, from_y), from_label, font=from_font, fill=GOLD, anchor="lm")
+    draw.text((from_x + fl_w, from_y), sender, font=from_font, fill=WHITE, anchor="lm")
 
     output = io.BytesIO()
     image.convert("RGB").save(output, format="PNG", compress_level=3)
