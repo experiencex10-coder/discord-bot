@@ -136,9 +136,6 @@ class ProfileModal(discord.ui.Modal, title="プロフィール記入"):
             active_time=self.active_time.value.strip(),
             bio=self.bio.value.strip(),
         )
-        profile_cog = interaction.client.get_cog("VcProfileCog")
-        if profile_cog is not None and hasattr(profile_cog, "refresh_member"):
-            await profile_cog.refresh_member(member)
 
         # プロフィールチャンネルに投稿（性別ごとの専用チャンネルを優先し、未指定時は共通チャンネルへ）
         gender_label = GENDER_LABELS.get(self.gender_key, "未設定")
@@ -185,6 +182,13 @@ class ProfileModal(discord.ui.Modal, title="プロフィール記入"):
                 except discord.Forbidden:
                     role_errors.append("プロフィールチャンネルへの送信権限がありません")
 
+        profile_cog = interaction.client.get_cog("VcProfileCog")
+        if profile_cog is not None:
+            if hasattr(profile_cog, "forget_source"):
+                profile_cog.forget_source(guild.id, member.id)
+            if hasattr(profile_cog, "refresh_member"):
+                await profile_cog.refresh_member(member)
+
         role_text = (
             "付与ロール: " + " ".join(r.mention for r in assigned_roles)
             if assigned_roles
@@ -198,12 +202,12 @@ class ProfileModal(discord.ui.Modal, title="プロフィール記入"):
 
         await reply_ephemeral(
             interaction,
-            f"✅ 仮メンバー登録が完了しました！\n{role_text}{profile_msg_link}{warning_text}",
+            f"✅ 初心者登録が完了しました！\n{role_text}{profile_msg_link}{warning_text}",
         )
 
 
 class GenderSelectView(discord.ui.View):
-    """「仮メンバーとして登録」ボタン押下後に表示される性別選択ボタン。"""
+    """「初心者として登録」ボタン押下後に表示される性別選択ボタン。"""
 
     def __init__(self, panel_id: str) -> None:
         super().__init__(timeout=300)
@@ -232,9 +236,9 @@ class RegisterStartButton(
     discord.ui.DynamicItem[discord.ui.Button],
     template=r"register_panel:start:(?P<panel_id>[a-zA-Z0-9]+)",
 ):
-    """Bot再起動後も動作する「仮メンバーとして登録」ボタン。"""
+    """Bot再起動後も動作する「初心者として登録」ボタン。"""
 
-    def __init__(self, panel_id: str, label: str = "仮メンバーとして登録") -> None:
+    def __init__(self, panel_id: str, label: str = "初心者として登録") -> None:
         self.panel_id = panel_id
         super().__init__(
             discord.ui.Button(
@@ -254,7 +258,7 @@ class RegisterStartButton(
     ) -> "RegisterStartButton":
         return cls(
             panel_id=match["panel_id"],
-            label=item.label or "仮メンバーとして登録",
+            label=item.label or "初心者として登録",
         )
 
     async def callback(self, interaction: discord.Interaction) -> None:
@@ -361,14 +365,14 @@ class RuleAgreeButton(
 
 
 class RegistrationCog(commands.Cog):
-    """仮メンバー登録パネル（性別選択＋プロフィール記入＋ロール付与）を管理するCog。"""
+    """初心者登録パネル（性別選択＋プロフィール記入＋ロール付与）を管理するCog。"""
 
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
 
     @app_commands.command(
         name="register_panel",
-        description="「🌱 仮メンバー登録」パネルを設置します（性別ごとのプロフィール送信先指定に対応）",
+        description="「🌱 初心者登録」パネルを設置します（性別ごとのプロフィール送信先指定に対応）",
     )
     @app_commands.describe(
         temp_role="登録完了時に付与するロール（例: @仮メンバー）",
@@ -379,7 +383,7 @@ class RegistrationCog(commands.Cog):
         male_role="性別「男性」を選んだときに付与するロール（任意）",
         female_role="性別「女性」を選んだときに付与するロール（任意）",
         other_role="性別「その他・非公開」を選んだときに付与するロール（任意）",
-        title="パネルの見出し（省略時: 仮メンバー登録）",
+        title="パネルの見出し（省略時: 初心者登録）",
         description="パネルの説明文",
     )
     @app_commands.default_permissions(manage_roles=True)
@@ -395,7 +399,7 @@ class RegistrationCog(commands.Cog):
         male_role: discord.Role | None = None,
         female_role: discord.Role | None = None,
         other_role: discord.Role | None = None,
-        title: str = "仮メンバー登録",
+        title: str = "初心者登録",
         description: str = "ルール同意を済ませたら、ボタンを押してください。次に性別を選択し、プロフィールを記入してください。",
     ) -> None:
         assert interaction.guild is not None
@@ -449,7 +453,7 @@ class RegistrationCog(commands.Cog):
             ]
             dest_text = "\n".join(line for line in dest_lines if line)
             await interaction.response.send_message(
-                f"✅ 仮メンバー登録パネルを設置しました。\n**プロフィール送信先:**\n{dest_text}",
+                f"✅ 初心者登録パネルを設置しました。\n**プロフィール送信先:**\n{dest_text}",
                 ephemeral=True,
             )
         else:
@@ -464,9 +468,9 @@ class RegistrationCog(commands.Cog):
     )
     @app_commands.describe(
         agreed_role="同意したメンバーに付与するロール（例: @ルール同意済み）",
-        next_channel="同意後に案内する登録チャンネル（任意・例: #仮メンバー登録）",
+        next_channel="同意後に案内する登録チャンネル（任意・例: #初心者登録）",
         title="太字の見出し文（省略時: ルールを最後まで読み、内容に同意できる方だけ押してください。）",
-        description="補足文（省略時: 同意したら、仮メンバー登録に進んでください。\\n で改行可）",
+        description="補足文（省略時: 同意したら、初心者登録に進んでください。\\n で改行可）",
     )
     @app_commands.default_permissions(manage_roles=True)
     @app_commands.guild_only()
@@ -476,7 +480,7 @@ class RegistrationCog(commands.Cog):
         agreed_role: discord.Role,
         next_channel: discord.TextChannel | None = None,
         title: str = "ルールを最後まで読み、内容に同意できる方だけ押してください。",
-        description: str = "同意したら、仮メンバー登録に進んでください。",
+        description: str = "同意したら、初心者登録に進んでください。",
     ) -> None:
         assert interaction.guild is not None
         assert interaction.channel is not None

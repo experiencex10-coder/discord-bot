@@ -145,6 +145,9 @@ class VcProfileCog(commands.Cog):
         embed.set_footer(text=f"ID: {member.id}")
         return embed
 
+    def forget_source(self, guild_id: int, user_id: int) -> None:
+        self._source_cache.pop((guild_id, user_id), None)
+
     async def _cached_source(
         self,
         guild: discord.Guild,

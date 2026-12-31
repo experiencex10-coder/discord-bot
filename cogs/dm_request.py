@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 NOTE_LIMIT = 200
 COOLDOWN_SEC = 30
+USER_MENTIONS = discord.AllowedMentions(everyone=False, users=True, roles=False)
 
 
 class DmRequestDecisionButton(
@@ -147,7 +148,7 @@ class DmRequestCog(commands.Cog):
             except discord.HTTPException:
                 return False
         try:
-            await user.send(content)
+            await user.send(content, allowed_mentions=USER_MENTIONS)
             return True
         except discord.HTTPException:
             return False
@@ -225,7 +226,15 @@ class DmRequestCog(commands.Cog):
                 await interaction.channel.send(f"{interaction.user.mention} {text}")
 
         try:
-            await user.send(embed=embed, view=decision_view(request.id))
+            await user.send(
+                content=(
+                    f"{user.mention} {interaction.user.mention} さんからDM申請が届きました。"
+                    "許可か拒否を選んでください。"
+                ),
+                embed=embed,
+                view=decision_view(request.id),
+                allowed_mentions=USER_MENTIONS,
+            )
         except discord.Forbidden:
             self.store.set_status(request.id, "failed")
             await tell(
@@ -274,13 +283,14 @@ class DmRequestCog(commands.Cog):
         if not approved:
             self.store.set_status(request.id, "rejected")
             await interaction.response.edit_message(
-                content="このDM申請を拒否しました。",
+                content=f"<@{request.from_id}> さんからのDM申請を拒否しました。",
                 embed=None,
                 view=None,
+                allowed_mentions=USER_MENTIONS,
             )
             await self._dm(
                 request.from_id,
-                "送ったDM申請は拒否されました。",
+                f"<@{request.from_id}> <@{request.to_id}> さんがDM申請を拒否しました。",
             )
             guild = self.bot.get_guild(request.guild_id)
             await self._log(
@@ -298,13 +308,14 @@ class DmRequestCog(commands.Cog):
         self.store.set_status(request.id, "approved")
         guild = self.bot.get_guild(request.guild_id)
         await interaction.response.edit_message(
-            content="DM申請を許可しました。",
+            content=f"<@{request.from_id}> さんからのDM申請を許可しました。",
             embed=None,
             view=None,
+            allowed_mentions=USER_MENTIONS,
         )
         await self._dm(
             request.from_id,
-            f"{interaction.user.display_name} さんがDM申請を許可しました。",
+            f"<@{request.from_id}> <@{request.to_id}> さんがDM申請を許可しました。",
         )
         await self._log(
             request.guild_id,

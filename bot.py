@@ -26,6 +26,7 @@ EXTENSIONS = (
     "cogs.chat_recruit",
     "cogs.rooms",
     "cogs.registration",
+    "cogs.profile_edit",
     "cogs.tickets",
     "cogs.ranking",
     "cogs.pets",

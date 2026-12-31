@@ -141,6 +141,33 @@ def get_register_panel(guild_id: int, panel_id: str) -> dict[str, Any] | None:
     return panels.get(panel_id)
 
 
+def save_profile_edit_panel(
+    guild_id: int,
+    panel_id: str,
+    profile_channel_id: int | None,
+    gender_role_ids: dict[str, int | None],
+    gender_channel_ids: dict[str, int | None] | None = None,
+) -> None:
+    data = _load_all()
+    key = str(guild_id)
+    guild_conf = data.get(key, {})
+    panels = guild_conf.get("profile_edit_panels", {})
+    panels[panel_id] = {
+        "profile_channel_id": profile_channel_id,
+        "gender_role_ids": gender_role_ids,
+        "gender_channel_ids": gender_channel_ids or {},
+    }
+    guild_conf["profile_edit_panels"] = panels
+    data[key] = guild_conf
+    _save_all(data)
+
+
+def get_profile_edit_panel(guild_id: int, panel_id: str) -> dict[str, Any] | None:
+    guild_conf = get_guild_config(guild_id)
+    panels = guild_conf.get("profile_edit_panels", {})
+    return panels.get(panel_id)
+
+
 def save_multi_role_panel(
     guild_id: int,
     panel_id: str,
