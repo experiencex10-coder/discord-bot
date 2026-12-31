@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
 import re
@@ -844,9 +845,10 @@ class MyRoomCog(commands.GroupCog, group_name="myroom", group_description="マ�
         user = interaction.user
         if guild is None:
             return
+        await interaction.response.defer(ephemeral=True)
         room = self.ensure(guild, user)
-        image = self._room_image(guild, user, room)
-        await interaction.response.send_message(
+        image = await asyncio.to_thread(self._room_image, guild, user, room)
+        await interaction.followup.send(
             embed=self.room_embed(user, room),
             file=room_file(image),
             view=HomeManageView(self, user.id),
@@ -1050,10 +1052,11 @@ class MyRoomCog(commands.GroupCog, group_name="myroom", group_description="マ�
         if not self.can_visit(interaction.guild, target.id, interaction.user.id, room):
             await interaction.response.send_message("この部屋はいま訪問できません。", ephemeral=True)
             return
+        await interaction.response.defer()
         self.store.add_visit(interaction.guild.id, target.id, interaction.user.id)
         room = self.store.get_room(interaction.guild.id, target.id) or room
-        image = self._room_image(interaction.guild, member, room)
-        await interaction.response.send_message(
+        image = await asyncio.to_thread(self._room_image, interaction.guild, member, room)
+        await interaction.followup.send(
             embed=self.room_embed(member, room, visiting=True),
             file=room_file(image),
             view=VisitActionView(self, target.id),
