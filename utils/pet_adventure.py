@@ -798,6 +798,7 @@ def compute_combat_stats(
     """ペットのレベル・進化段階・種族・ジョブ・愛着度・装備・装備スキル（Lv反映）から戦闘ステータスを算出する。"""
     from utils.pet_jobs import ALL_JOBS, get_job_info
     from utils.pet_skills import PET_SKILLS, is_skill_usable_for_job, skill_level_mult
+    from utils.pet_traits import get_nature
 
     spec = SPECIES_COMBAT.get(pet.species, SPECIES_COMBAT["dog"])
     lv = pet.level
@@ -810,11 +811,15 @@ def compute_combat_stats(
     job_lv_mult = 1.0 + (jlv - 1) * 0.015
     jinfo = get_job_info(job_key) if (job_key and job_key in ALL_JOBS) else None
 
-    total_mult = stage_mult * bond_mult * cond_mult * job_lv_mult
-    hp_m = spec["hp_mult"] * (float(jinfo["hp_mult"]) if jinfo else 1.0)
-    atk_m = spec["atk_mult"] * (float(jinfo["atk_mult"]) if jinfo else 1.0)
-    def_m = spec["def_mult"] * (float(jinfo["def_mult"]) if jinfo else 1.0)
-    spd_m = spec["spd_mult"] * (float(jinfo["spd_mult"]) if jinfo else 1.0)
+    nat = get_nature(getattr(pet, "nature", "serious"))
+    shiny_mult = 1.04 if getattr(pet, "is_shiny", False) else 1.0
+    iv_mult = 1.0 + max(0, min(10, int(getattr(pet, "iv_bonus", 0)))) * 0.01
+
+    total_mult = stage_mult * bond_mult * cond_mult * job_lv_mult * shiny_mult * iv_mult
+    hp_m = spec["hp_mult"] * (float(jinfo["hp_mult"]) if jinfo else 1.0) * nat.hp_mult
+    atk_m = spec["atk_mult"] * (float(jinfo["atk_mult"]) if jinfo else 1.0) * nat.atk_mult
+    def_m = spec["def_mult"] * (float(jinfo["def_mult"]) if jinfo else 1.0) * nat.def_mult
+    spd_m = spec["spd_mult"] * (float(jinfo["spd_mult"]) if jinfo else 1.0) * nat.spd_mult
 
     max_hp = int(round((110 + lv * 14) * hp_m * total_mult))
     atk = int(round((22 + lv * 3.4) * atk_m * total_mult))

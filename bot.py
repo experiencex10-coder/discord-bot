@@ -51,6 +51,7 @@ EXTENSIONS = (
     "cogs.christmas_event",
     "cogs.bgm",
     "cogs.warnings",
+    "cogs.pet_endgame",
 )
 
 

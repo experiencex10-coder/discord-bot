@@ -158,10 +158,38 @@ def render_species_board() -> bytes:
     return output.getvalue()
 
 
+def _apply_shiny_aura(sprite: Image.Image) -> Image.Image:
+    """色違い（シャイニー）ペット用の黄金シマー＆キラキラ星エフェクトを付与する。"""
+    import colorsys
+
+    img = sprite.convert("RGBA")
+    px = img.load()
+    w, h = img.size
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = px[x, y]
+            if a < 20:
+                continue
+            hh, ss, vv = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+            # 鮮やかなシャイニー色相シフト＋微細な輝度アップ
+            hh = (hh + 0.14) % 1.0
+            ss = min(1.0, ss * 1.15)
+            vv = min(1.0, vv * 1.06)
+            nr, ng, nb = colorsys.hsv_to_rgb(hh, ss, vv)
+            px[x, y] = (int(nr * 255), int(ng * 255), int(nb * 255), a)
+    d = ImageDraw.Draw(img)
+    for sx, sy, rad in ((int(w * 0.18), int(h * 0.18), 5), (int(w * 0.84), int(h * 0.24), 6), (int(w * 0.80), int(h * 0.78), 4)):
+        d.line([(sx - rad, sy), (sx + rad, sy)], fill=(255, 245, 160, 240), width=2)
+        d.line([(sx, sy - rad), (sx, sy + rad)], fill=(255, 245, 160, 240), width=2)
+    return img
+
+
 def render_pet_image(
     species: str,
     level: int,
     accessories: tuple[str, ...] | list[str] | dict[str, str] | str | None = None,
+    *,
+    is_shiny: bool = False,
 ) -> bytes:
     ensure_sprite_files()
     key = species if species in ALL_SPECIES_KEYS else "dog"
@@ -169,6 +197,8 @@ def render_pet_image(
     stage = evolution_stage(pet_level)
     size = STAGE_PX[stage]
     sprite = dressed_sprite(key, pet_level, accessories, size=size)
+    if is_shiny:
+        sprite = _apply_shiny_aura(sprite)
     pad = 18
     width = size + pad * 2
     height = size + pad * 2 + 28
@@ -542,6 +572,7 @@ def render_pet_gif(
     *,
     mood: str = "ごきげん",
     accessory: str | None = None,
+    is_shiny: bool = False,
 ) -> bytes:
     """ペットの『ようす（気分）』と装飾品に合わせて動きや見た目が変化するアニメーションGIFを生成する。"""
     pet_level = max(1, int(level))
@@ -568,6 +599,8 @@ def render_pet_gif(
     key = species if species in ALL_SPECIES_KEYS else "dog"
     size = STAGE_PX[stage]
     base_sprite = _apply_accessory(_fit_sprite(key, pet_level, size), accessory, species=key, stage=stage)
+    if is_shiny:
+        base_sprite = _apply_shiny_aura(base_sprite)
     pad_x = 34
     pad_top = 36
     pad_bottom = 42

@@ -153,6 +153,9 @@ CREATE TABLE IF NOT EXISTS pets (
     vc_seconds REAL NOT NULL DEFAULT 0,
     element TEXT NOT NULL DEFAULT 'fire',
     active_slot INTEGER NOT NULL DEFAULT 1,
+    nature TEXT NOT NULL DEFAULT 'serious',
+    is_shiny INTEGER NOT NULL DEFAULT 0,
+    iv_bonus INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (guild_id, user_id)
 );
 CREATE TABLE IF NOT EXISTS pet_party_slots (
@@ -173,6 +176,9 @@ CREATE TABLE IF NOT EXISTS pet_party_slots (
     last_play REAL NOT NULL DEFAULT 0,
     last_rest REAL NOT NULL DEFAULT 0,
     last_clean REAL NOT NULL DEFAULT 0,
+    nature TEXT NOT NULL DEFAULT 'serious',
+    is_shiny INTEGER NOT NULL DEFAULT 0,
+    iv_bonus INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (guild_id, user_id, slot)
 );
 CREATE TABLE IF NOT EXISTS pet_select_panels (
@@ -431,6 +437,13 @@ class Pet:
     equipped: tuple[str, ...] = ()
     element: str = "fire"
     slot: int = 1
+    nature: str = "serious"
+    is_shiny: bool = False
+    iv_bonus: int = 0
+
+    @property
+    def display_name_with_shiny(self) -> str:
+        return f"✨{self.name}" if self.is_shiny else self.name
 
     @property
     def element_label(self) -> str:
@@ -657,6 +670,28 @@ class PetStore:
         if "active_slot" not in columns:
             self._conn.execute("ALTER TABLE pets ADD COLUMN active_slot INTEGER NOT NULL DEFAULT 1")
             self._conn.commit()
+        if "nature" not in columns:
+            self._conn.execute("ALTER TABLE pets ADD COLUMN nature TEXT NOT NULL DEFAULT 'serious'")
+            self._conn.commit()
+        if "is_shiny" not in columns:
+            self._conn.execute("ALTER TABLE pets ADD COLUMN is_shiny INTEGER NOT NULL DEFAULT 0")
+            self._conn.commit()
+        if "iv_bonus" not in columns:
+            self._conn.execute("ALTER TABLE pets ADD COLUMN iv_bonus INTEGER NOT NULL DEFAULT 0")
+            self._conn.commit()
+        slot_cols = {
+            str(row[1])
+            for row in self._conn.execute("PRAGMA table_info(pet_party_slots)").fetchall()
+        }
+        if "nature" not in slot_cols:
+            self._conn.execute("ALTER TABLE pet_party_slots ADD COLUMN nature TEXT NOT NULL DEFAULT 'serious'")
+            self._conn.commit()
+        if "is_shiny" not in slot_cols:
+            self._conn.execute("ALTER TABLE pet_party_slots ADD COLUMN is_shiny INTEGER NOT NULL DEFAULT 0")
+            self._conn.commit()
+        if "iv_bonus" not in slot_cols:
+            self._conn.execute("ALTER TABLE pet_party_slots ADD COLUMN iv_bonus INTEGER NOT NULL DEFAULT 0")
+            self._conn.commit()
         # 既存ペットを自動で pet_party_slots (枠1) に移行 & 属性付与
         from utils.pet_elements import normalize_element
         rows = self._conn.execute(
@@ -710,6 +745,9 @@ class PetStore:
         sp = str(row[3])
         el = normalize_element(str(row[17]) if len(row) > 17 and row[17] else "", sp)
         slot = max(1, min(MAX_PARTY_SIZE, int(row[18]) if len(row) > 18 and row[18] else 1))
+        nature = str(row[19]) if len(row) > 19 and row[19] else "serious"
+        is_shiny = bool(row[20]) if len(row) > 20 else False
+        iv_bonus = int(row[21]) if len(row) > 21 and row[21] is not None else 0
         return Pet(
             guild_id=int(row[0]),
             user_id=int(row[1]),
@@ -730,6 +768,9 @@ class PetStore:
             vc_seconds=float(row[16]) if len(row) > 16 else 0.0,
             element=el,
             slot=slot,
+            nature=nature,
+            is_shiny=is_shiny,
+            iv_bonus=iv_bonus,
         )
 
     def _fetch(self, guild_id: int, user_id: int) -> Pet | None:
@@ -737,7 +778,7 @@ class PetStore:
             """
             SELECT guild_id, user_id, name, species, hunger, happiness, energy, cleanliness,
                    xp, created_at, updated_at, last_feed, last_play, last_rest, last_clean,
-                   food, vc_seconds, element, active_slot
+                   food, vc_seconds, element, active_slot, nature, is_shiny, iv_bonus
             FROM pets
             WHERE guild_id = ? AND user_id = ?
             """,
@@ -872,8 +913,9 @@ class PetStore:
             INSERT INTO pet_party_slots (
                 guild_id, user_id, slot, name, species, element,
                 hunger, happiness, energy, cleanliness, xp,
-                created_at, updated_at, last_feed, last_play, last_rest, last_clean
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                created_at, updated_at, last_feed, last_play, last_rest, last_clean,
+                nature, is_shiny, iv_bonus
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(guild_id, user_id, slot) DO UPDATE SET
                 name = excluded.name,
                 species = excluded.species,
@@ -888,12 +930,16 @@ class PetStore:
                 last_feed = excluded.last_feed,
                 last_play = excluded.last_play,
                 last_rest = excluded.last_rest,
-                last_clean = excluded.last_clean
+                last_clean = excluded.last_clean,
+                nature = excluded.nature,
+                is_shiny = excluded.is_shiny,
+                iv_bonus = excluded.iv_bonus
             """,
             (
                 pet.guild_id, pet.user_id, slot, pet.name, pet.species, el,
                 pet.hunger, pet.happiness, pet.energy, pet.cleanliness, pet.xp,
                 pet.created_at, pet.updated_at, pet.last_feed, pet.last_play, pet.last_rest, pet.last_clean,
+                pet.nature or "serious", 1 if pet.is_shiny else 0, max(0, int(pet.iv_bonus)),
             ),
         )
 
@@ -906,8 +952,8 @@ class PetStore:
             INSERT INTO pets (
                 guild_id, user_id, name, species, hunger, happiness, energy, cleanliness,
                 xp, created_at, updated_at, last_feed, last_play, last_rest, last_clean,
-                food, vc_seconds, element, active_slot
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                food, vc_seconds, element, active_slot, nature, is_shiny, iv_bonus
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(guild_id, user_id) DO UPDATE SET
                 name = excluded.name,
                 species = excluded.species,
@@ -925,7 +971,10 @@ class PetStore:
                 food = excluded.food,
                 vc_seconds = excluded.vc_seconds,
                 element = excluded.element,
-                active_slot = excluded.active_slot
+                active_slot = excluded.active_slot,
+                nature = excluded.nature,
+                is_shiny = excluded.is_shiny,
+                iv_bonus = excluded.iv_bonus
             """,
             (
                 pet.guild_id,
@@ -947,6 +996,9 @@ class PetStore:
                 pet.vc_seconds,
                 el,
                 slot,
+                pet.nature or "serious",
+                1 if pet.is_shiny else 0,
+                max(0, int(pet.iv_bonus)),
             ),
         )
         self._write_slot(replace(pet, element=el, slot=slot))
@@ -994,6 +1046,9 @@ class PetStore:
             food=food,
             vc_seconds=vc_seconds,
             equipped=equipped,
+            nature=str(row[17]) if len(row) > 17 and row[17] else "serious",
+            is_shiny=bool(row[18]) if len(row) > 18 else False,
+            iv_bonus=int(row[19]) if len(row) > 19 and row[19] is not None else 0,
         )
 
     def get_party(self, guild_id: int, user_id: int) -> list[Pet]:
@@ -1007,7 +1062,8 @@ class PetStore:
                 """
                 SELECT guild_id, user_id, slot, name, species, element,
                        hunger, happiness, energy, cleanliness, xp,
-                       created_at, updated_at, last_feed, last_play, last_rest, last_clean
+                       created_at, updated_at, last_feed, last_play, last_rest, last_clean,
+                       nature, is_shiny, iv_bonus
                 FROM pet_party_slots
                 WHERE guild_id = ? AND user_id = ?
                 ORDER BY slot ASC
@@ -1041,7 +1097,8 @@ class PetStore:
                 """
                 SELECT guild_id, user_id, slot, name, species, element,
                        hunger, happiness, energy, cleanliness, xp,
-                       created_at, updated_at, last_feed, last_play, last_rest, last_clean
+                       created_at, updated_at, last_feed, last_play, last_rest, last_clean,
+                       nature, is_shiny, iv_bonus
                 FROM pet_party_slots
                 WHERE guild_id = ? AND user_id = ? AND slot = ?
                 """,
@@ -1064,15 +1121,22 @@ class PetStore:
         element: str | None = None,
         *,
         allow_special: bool = False,
+        nature: str | None = None,
+        is_shiny: bool | None = None,
+        iv_bonus: int | None = None,
     ) -> Pet | None:
-        """空きスロット（最大6匹）へペットをお迎えし、そのペットを育成対象にする。"""
+        """空きスロット（最大6匹）へペットをお迎えし、そのペットを育成対象にする（性格・色違い・個体値付与）。"""
         from utils.pet_elements import normalize_element
+        from utils.pet_traits import NATURES, roll_iv_bonus, roll_nature, roll_shiny
         if species not in SPECIES and not (allow_special and species in SPECIAL_SPECIES):
             return None
         cleaned = normalize_name(name)
         if cleaned is None:
             return None
         el = normalize_element(element, species)
+        nat = nature if (nature and nature in NATURES) else roll_nature()
+        shiny = roll_shiny() if is_shiny is None else bool(is_shiny)
+        iv = roll_iv_bonus() if iv_bonus is None else max(0, min(10, int(iv_bonus)))
         now = time.time()
         with self._lock:
             used_rows = self._conn.execute(
@@ -1108,6 +1172,9 @@ class PetStore:
                 vc_seconds=vc_sec,
                 element=el,
                 slot=free_slot,
+                nature=nat,
+                is_shiny=shiny,
+                iv_bonus=iv,
             )
             self._write(pet)
         return pet

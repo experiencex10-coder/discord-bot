@@ -45,6 +45,8 @@ def build_party_embed(
     equip = cog.store.get_equipped(guild_id, user_id)
     eq_skills = cog.store.get_equipped_skill_levels(guild_id, user_id)
 
+    from utils.pet_traits import get_nature
+
     lines: list[str] = []
     for p in party:
         jkey, jxp = cog.store.get_job(guild_id, user_id, species=p.species)
@@ -52,10 +54,12 @@ def build_party_embed(
         st = compute_combat_stats(
             p, equip, job_key=jkey, job_level=job_level_progress(jxp)[0], equipped_skills=eq_skills
         )
+        nat = get_nature(p.nature)
+        sh = "✨" if p.is_shiny else ""
         mark = "⭐【育成中】" if p.slot == active_slot else ""
         lines.append(
-            f"`枠{p.slot}` {p.species_info['emoji']} **{p.name}**（{element_label(p.element)} / Lv.{p.level} / {jinfo['emoji']}{jinfo['name']}）{mark}\n"
-            f"　HP:{st.max_hp} / 攻:{st.atk} / 防:{st.defense} / 速:{st.spd}"
+            f"`枠{p.slot}` {p.species_info['emoji']} {sh}**{p.name}**（{element_label(p.element)} / Lv.{p.level} / {jinfo['emoji']}{jinfo['name']} / {nat.name}）{mark}\n"
+            f"　HP:{st.max_hp} / 攻:{st.atk} / 防:{st.defense} / 速:{st.spd} / 個体+{p.iv_bonus}%"
         )
 
     header = f"{notice}\n\n" if notice else ""
