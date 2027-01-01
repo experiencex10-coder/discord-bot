@@ -3351,35 +3351,6 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
                 fallback = interaction.channel if isinstance(interaction.channel, discord.abc.Messageable) else None
                 await self._maybe_celebrate_final_evolution(guild, member, updated, old_lv, new_lv, fallback)
                 return
-
-        if info["kind"] == "skill_book":
-            from utils.pet_skills import PET_SKILLS
-
-            inv = self.store.get_inventory(guild.id, member.id)
-            if inv.get(item_key, 0) <= 0:
-                await interaction.response.send_message("⚠️ その秘伝書を所持していません。", ephemeral=True)
-                return
-            target_sk = next((sk for sk in PET_SKILLS.values() if sk.required_book == item_key), None)
-            if target_sk is None:
-                await interaction.response.send_message("⚠️ 対応する秘伝スキルが見つかりませんでした。", ephemeral=True)
-                return
-            learned = self.store.get_learned_skill_levels(guild.id, member.id)
-            if target_sk.key in learned:
-                lv = learned[target_sk.key]
-                await interaction.response.edit_message(
-                    content=(
-                        f"📖 {info['emoji']} **{info['name']}** のスキル {target_sk.emoji} **{target_sk.name}（Lv.{lv}）** はすでに習得済みです！\n"
-                        f"👉 `/pet skill` から **Lv強化・装備** を行えます。"
-                    ),
-                    embed=None,
-                    view=None,
-                )
-                return
-            ok, msg = self.store.learn_skill(guild.id, member.id, target_sk.key)
-            if ok:
-                msg += "\n👉 `/pet skill` の「⚡装備 / 解除」からスキル枠へ装備してバトルで使えます！"
-            await interaction.response.edit_message(content=msg, embed=None, view=None)
-            return
             if item_key == "energy_drink":
                 self.store.apply_adventure_result(guild.id, member.id, energy_cost=-100)
                 await interaction.response.edit_message(
