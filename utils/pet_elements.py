@@ -41,6 +41,12 @@ DUNGEON_ELEMENTS: dict[str, str] = {
     "abyss": "dark",
     "clock_tower": "dark",
     "arcadia": "light",
+    "mushroom_grove": "grass",
+    "desert_pyramid": "fire",
+    "haunted_manor": "dark",
+    "crystal_mine": "light",
+    "dragon_valley": "fire",
+    "astral_sea": "light",
 }
 
 # レイド・RPGボスの属性

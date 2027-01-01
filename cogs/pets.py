@@ -108,7 +108,7 @@ ELEMENT_CHOICES = [
 
 DUNGEON_CHOICES = [
     app_commands.Choice(name=f"{info['name']}（推奨 Lv.{info['rec_level']}〜）", value=key)
-    for key, info in DUNGEONS.items()
+    for key, info in sorted(DUNGEONS.items(), key=lambda kv: int(kv[1]["rec_level"]))
 ]
 
 RAID_CHOICES = [
@@ -147,7 +147,7 @@ WEEKDAY_CHOICES = [
 WEEKDAY_LABELS = {-1: "毎日", 0: "月曜", 1: "火曜", 2: "水曜", 3: "木曜", 4: "金曜", 5: "土曜", 6: "日曜"}
 
 PVP_COOLDOWN_SEC = 3 * 60
-DUNGEON_COOLDOWN_SEC = 10 * 60
+DUNGEON_COOLDOWN_SEC = 2 * 60
 SCOUT_COOLDOWN_SEC = 3 * 60 * 60
 
 

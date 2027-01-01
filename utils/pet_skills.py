@@ -243,6 +243,12 @@ DUNGEON_SKILL_BOOKS: dict[str, tuple[str, float]] = {
     "abyss": ("book_paralysis", 0.28),
     "clock_tower": ("book_reflect", 0.28),
     "arcadia": ("book_genesis", 0.30),
+    "mushroom_grove": ("book_venom", 0.22),
+    "desert_pyramid": ("book_vampire", 0.24),
+    "haunted_manor": ("book_vampire", 0.25),
+    "crystal_mine": ("book_aegis", 0.26),
+    "dragon_valley": ("book_reflect", 0.28),
+    "astral_sea": ("book_genesis", 0.32),
 }
 
 
