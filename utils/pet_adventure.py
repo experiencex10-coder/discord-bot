@@ -1024,8 +1024,9 @@ def compute_combat_stats(
     nat = get_nature(getattr(pet, "nature", "serious"))
     shiny_mult = 1.04 if getattr(pet, "is_shiny", False) else 1.0
     iv_mult = 1.0 + max(0, min(10, int(getattr(pet, "iv_bonus", 0)))) * 0.01
+    awakening_mult = 1.0 + max(0, min(5, int(getattr(pet, "awakening", 0)))) * 0.04
 
-    total_mult = stage_mult * bond_mult * cond_mult * job_lv_mult * shiny_mult * iv_mult
+    total_mult = stage_mult * bond_mult * cond_mult * job_lv_mult * shiny_mult * iv_mult * awakening_mult
     hp_m = spec["hp_mult"] * (float(jinfo["hp_mult"]) if jinfo else 1.0) * nat.hp_mult
     atk_m = spec["atk_mult"] * (float(jinfo["atk_mult"]) if jinfo else 1.0) * nat.atk_mult
     def_m = spec["def_mult"] * (float(jinfo["def_mult"]) if jinfo else 1.0) * nat.def_mult
@@ -1034,7 +1035,7 @@ def compute_combat_stats(
     max_hp = int(round((110 + lv * 14) * hp_m * total_mult))
     atk = int(round((22 + lv * 3.4) * atk_m * total_mult))
     defense = int(round((10 + lv * 1.8) * def_m * total_mult))
-    spd = int(round((16 + lv * 1.4) * spd_m * stage_mult))
+    spd = int(round((16 + lv * 1.4) * spd_m * stage_mult * awakening_mult))
     crit_rate = 0.08 + spec["crit_bonus"] + (float(jinfo["crit_bonus"]) if jinfo else 0.0) + (pet.happiness / 100.0) * 0.08
 
     equip_label = "なし"
@@ -1119,6 +1120,19 @@ def compute_combat_stats(
         stun_chance=min(0.30, stun_chance),
         status_resist=min(0.75, status_resist),
         element=pet.element,
+    )
+
+
+def combat_power(stats: CombatStats) -> int:
+    """ペットの総合戦闘力（CP）を算出する。"""
+    return int(
+        round(
+            stats.max_hp * 0.35
+            + stats.atk * 2.4
+            + stats.defense * 1.8
+            + stats.spd * 1.6
+            + stats.crit_rate * 400
+        )
     )
 
 

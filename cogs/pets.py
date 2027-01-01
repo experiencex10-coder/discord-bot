@@ -19,7 +19,9 @@ from utils.pet_adventure import (
     ITEMS,
     JST,
     RAID_TIERS,
+    CombatStats,
     RaidSession,
+    combat_power,
     compute_combat_stats,
     hp_bar,
     is_battle_time,
@@ -173,7 +175,14 @@ def pet_gif_filename(pet: Pet, *, accessory: str | None = None) -> str:
     return f"pet_{species}_s{stage}_lv{pet.level}_{acc_tag}_{mood_code}.gif"
 
 
-def pet_embed(owner: discord.abc.User, pet: Pet, *, accessory: str | None = None) -> discord.Embed:
+def pet_embed(
+    owner: discord.abc.User,
+    pet: Pet,
+    *,
+    accessory: str | None = None,
+    stats: CombatStats | None = None,
+    job_label: str | None = None,
+) -> discord.Embed:
     info = pet.species_info
     level, into, need = level_progress(pet.xp)
     stage = growth_stage(level, pet.species)
@@ -183,9 +192,9 @@ def pet_embed(owner: discord.abc.User, pet: Pet, *, accessory: str | None = None
         acc_info = PET_ACCESSORIES[accessory]
         acc_line = f"\n装飾品: {acc_info['emoji']} **{acc_info['name']}**"
     from utils.pet_traits import format_trait_line
-    sh = "✨" if pet.is_shiny else ""
+    aw_txt = f" ／ 覚醒: **{pet.awakening_stars}**（全能力+{pet.awakening * 4}%）" if pet.awakening > 0 else ""
     embed = discord.Embed(
-        title=f"{info['emoji']} {sh}{pet.name}",
+        title=f"{info['emoji']} {pet.display_name_with_shiny}",
         description=(
             f"{owner.mention} の{info['name']}　／　**{stage}**（{element_label(pet.element)}・枠{pet.slot}/{MAX_PARTY_SIZE}）\n"
             f"*{info['flavor']}*\n"
@@ -201,9 +210,21 @@ def pet_embed(owner: discord.abc.User, pet: Pet, *, accessory: str | None = None
     embed.add_field(name="成長", value=xp_line, inline=False)
     embed.add_field(
         name="属性・性格・個体値",
-        value=f"属性: **{element_label(pet.element)}**\n{format_trait_line(pet.nature, pet.is_shiny, pet.iv_bonus)}",
+        value=f"属性: **{element_label(pet.element)}**{aw_txt}\n{format_trait_line(pet.nature, pet.is_shiny, pet.iv_bonus)}",
         inline=False,
     )
+    if stats is not None:
+        cp = combat_power(stats)
+        jl = f"ジョブ: **{job_label}**\n" if job_label else ""
+        embed.add_field(
+            name=f"⚔️ 戦闘ステータス（総合CP: {cp:,}）",
+            value=(
+                f"{jl}"
+                f"HP **{stats.max_hp}** ／ 攻 **{stats.atk}** ／ 防 **{stats.defense}** ／ 速 **{stats.spd}** ／ 会心 **{int(round(stats.crit_rate * 100))}%**\n"
+                f"装備: {stats.equip_label} ／ スキル: {stats.equipped_skill_labels}"
+            )[:1024],
+            inline=False,
+        )
     embed.add_field(
         name="ようす",
         value="\n".join(
@@ -221,7 +242,14 @@ def pet_embed(owner: discord.abc.User, pet: Pet, *, accessory: str | None = None
     return embed
 
 
-def pet_status_embed(owner: discord.abc.User, pet: Pet, *, accessory: str | None = None) -> discord.Embed:
+def pet_status_embed(
+    owner: discord.abc.User,
+    pet: Pet,
+    *,
+    accessory: str | None = None,
+    stats: CombatStats | None = None,
+    job_label: str | None = None,
+) -> discord.Embed:
     info = pet.species_info
     level, into, need = level_progress(pet.xp)
     stage = growth_stage(level, pet.species)
@@ -232,18 +260,30 @@ def pet_status_embed(owner: discord.abc.User, pet: Pet, *, accessory: str | None
     else:
         level_line = f"**Lv.{level}**　**{stage}**　最大レベル"
     from utils.pet_traits import format_trait_line
-    sh = "✨" if pet.is_shiny else ""
+    aw_txt = f" ／ 覚醒: **{pet.awakening_stars}**（全能力+{pet.awakening * 4}%）" if pet.awakening > 0 else ""
     embed = discord.Embed(
-        title=f"{info['emoji']} {sh}{pet.name} の様子",
+        title=f"{info['emoji']} {pet.display_name_with_shiny} の様子",
         description=f"{owner.mention} の{info['name']}（{element_label(pet.element)}・枠{pet.slot}/{MAX_PARTY_SIZE}）",
         color=0xFFD700 if pet.is_shiny else 0xD4AF37,
     )
     embed.add_field(name="レベル", value=level_line, inline=False)
     embed.add_field(
         name="属性・性格・個体値",
-        value=f"属性: **{element_label(pet.element)}**\n{format_trait_line(pet.nature, pet.is_shiny, pet.iv_bonus)}",
+        value=f"属性: **{element_label(pet.element)}**{aw_txt}\n{format_trait_line(pet.nature, pet.is_shiny, pet.iv_bonus)}",
         inline=False,
     )
+    if stats is not None:
+        cp = combat_power(stats)
+        jl = f"ジョブ: **{job_label}**\n" if job_label else ""
+        embed.add_field(
+            name=f"⚔️ 戦闘ステータス（総合CP: {cp:,}）",
+            value=(
+                f"{jl}"
+                f"HP **{stats.max_hp}** ／ 攻 **{stats.atk}** ／ 防 **{stats.defense}** ／ 速 **{stats.spd}** ／ 会心 **{int(round(stats.crit_rate * 100))}%**\n"
+                f"装備: {stats.equip_label} ／ スキル: {stats.equipped_skill_labels}"
+            )[:1024],
+            inline=False,
+        )
     embed.add_field(
         name="愛着度",
         value=f"`{stat_bar(pet.happiness)}` **{affection}** / 100",
@@ -260,7 +300,7 @@ def pet_status_embed(owner: discord.abc.User, pet: Pet, *, accessory: str | None
         inline=False,
     )
     embed.set_image(url=f"attachment://{fname}")
-    embed.set_footer(text="愛着度は、愛でると上がります")
+    embed.set_footer(text="愛着度は、愛でると上がります ｜ /pet_awaken・/pet_lab でさらに強化できます")
     return embed
 
 
@@ -1763,7 +1803,18 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             return None
 
         acc = self.store.get_accessory(guild.id, member.id)
-        embed = pet_status_embed(member, pet, accessory=acc) if status else pet_embed(member, pet, accessory=acc)
+        equip = self.store.get_equipped(guild.id, member.id)
+        jkey, jxp = self.store.get_job(guild.id, member.id, species=pet.species)
+        jlv = job_level_progress(jxp)[0]
+        jinfo = get_job_info(jkey)
+        eq_skills = self.store.get_equipped_skill_levels(guild.id, member.id)
+        stats = compute_combat_stats(pet, equip, job_key=jkey, job_level=jlv, equipped_skills=eq_skills)
+        jlabel = f"{jinfo['emoji']} {jinfo['name']}（Lv.{jlv}）"
+        embed = (
+            pet_status_embed(member, pet, accessory=acc, stats=stats, job_label=jlabel)
+            if status
+            else pet_embed(member, pet, accessory=acc, stats=stats, job_label=jlabel)
+        )
         view = pet_action_view(member.id)
         panel_content = content if content is not None else "ボタンでお世話できます。"
 
@@ -2115,8 +2166,15 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             await self._reply_panel_ready(interaction, opened)
             return
         acc = self.store.get_accessory(interaction.guild.id, target.id)
+        equip = self.store.get_equipped(interaction.guild.id, target.id)
+        jkey, jxp = self.store.get_job(interaction.guild.id, target.id, species=pet.species)
+        jlv = job_level_progress(jxp)[0]
+        jinfo = get_job_info(jkey)
+        eq_skills = self.store.get_equipped_skill_levels(interaction.guild.id, target.id)
+        stats = compute_combat_stats(pet, equip, job_key=jkey, job_level=jlv, equipped_skills=eq_skills)
+        jlabel = f"{jinfo['emoji']} {jinfo['name']}（Lv.{jlv}）"
         await interaction.response.send_message(
-            embed=pet_status_embed(target, pet, accessory=acc),
+            embed=pet_status_embed(target, pet, accessory=acc, stats=stats, job_label=jlabel),
             file=pet_file(pet, accessory=acc),
         )
 

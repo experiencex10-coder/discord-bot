@@ -11,17 +11,23 @@ from discord import app_commands
 from discord.ext import commands
 
 from utils.myroom import RoomStore
-from utils.pet_adventure import compute_combat_stats, hp_bar, simulate_team_pvp_battle
+from utils.pet_adventure import ITEMS, combat_power, compute_combat_stats, hp_bar, simulate_team_pvp_battle
 from utils.pet_elements import element_label
 from utils.pet_endgame import (
+    AWAKEN_COSTS,
+    AWAKEN_MAX,
+    DEX_MILESTONES,
+    EXPEDITION_COURSES,
+    LAB_COSTS,
     BattleTowerRun,
     PetEgg,
     PetEndgameStore,
     TowerUnit,
     build_egg_hatch_traits,
+    roll_expedition_rewards,
 )
-from utils.pet_jobs import job_level_progress
-from utils.pet_traits import format_trait_line, get_nature
+from utils.pet_jobs import get_job_info, job_level_progress
+from utils.pet_traits import NATURES, format_trait_line, get_nature
 from utils.pets import MAX_PARTY_SIZE, SPECIAL_SPECIES, SPECIES, Pet, PetStore
 
 logger = logging.getLogger("discord_bot")
@@ -419,6 +425,676 @@ class EggBreedSelectView(discord.ui.View):
 
 
 # ==============================================================================
+# 4. りすモン図鑑＆コンプリート報酬 (/pet_dex)
+# ==============================================================================
+def _all_species_ordered() -> list[tuple[str, dict[str, str], bool]]:
+    items: list[tuple[str, dict[str, str], bool]] = []
+    for k, v in SPECIES.items():
+        items.append((k, v, False))
+    for k, v in SPECIAL_SPECIES.items():
+        items.append((k, v, True))
+    return items
+
+
+def _dex_embed(
+    cog: PetEndgameCog,
+    guild_id: int,
+    user: discord.abc.User,
+    *,
+    notice: str | None = None,
+) -> discord.Embed:
+    all_sp = _all_species_ordered()
+    dex = cog.endgame.get_dex(guild_id, user.id)
+    claims = cog.endgame.get_dex_claims(guild_id, user.id)
+    found = sum(1 for k, _, _ in all_sp if k in dex)
+    shiny_cnt = sum(1 for e in dex.values() if e.shiny_seen)
+
+    base_lines: list[str] = []
+    special_lines: list[str] = []
+    stage_names = {1: "幼年期", 2: "成長期", 3: "最終進化"}
+    for k, info, is_special in all_sp:
+        entry = dex.get(k)
+        if entry is not None:
+            st_lbl = stage_names.get(entry.max_stage, f"段階{entry.max_stage}")
+            sh_lbl = " ✨色違い済" if entry.shiny_seen else ""
+            line = f"✅ {info['emoji']} **{info['name']}**（{st_lbl}{sh_lbl}）"
+        else:
+            line = f"❓ ？？？（{'スカウト限定' if is_special else '初期種族'}）"
+        if is_special:
+            special_lines.append(line)
+        else:
+            base_lines.append(line)
+
+    ms_lines: list[str] = []
+    for mkey, m in DEX_MILESTONES.items():
+        ok = (found >= int(m["req_species"])) and (shiny_cnt >= int(m["req_shiny"]))
+        if mkey in claims:
+            tag = "✅ 受取済"
+        elif ok:
+            tag = "🎁 **受取可能！**"
+        else:
+            tag = "🔒 未達成"
+        ms_lines.append(
+            f"{tag} **{m['label']}** → 🪙{m['coins']:,} / 🍖×{m['food']} / 特選おやつ×{m['premium_food']}"
+        )
+
+    hdr = f"{notice}\n\n" if notice else ""
+    embed = discord.Embed(
+        title=f"📖 {user.display_name} のりすモン図鑑（{found} / {len(all_sp)}種）",
+        description=(
+            f"{hdr}コンプリート率: `{hp_bar(found, len(all_sp), 12)}` **{int(round(found / max(1, len(all_sp)) * 100))}%** ｜ ✨色違い発見: **{shiny_cnt}種**"
+        ),
+        color=0x3498DB if found < len(all_sp) else 0xFFD700,
+    )
+    embed.add_field(name="🐾 初期種族（4種）", value="\n".join(base_lines), inline=False)
+    embed.add_field(name="🌟 スカウト限定種族（8種）", value="\n".join(special_lines), inline=False)
+    embed.add_field(name="🏆 図鑑マイルストーン報酬", value="\n".join(ms_lines), inline=False)
+    embed.set_footer(text="パーティにお迎え・進化・色違いを入手すると自動で図鑑に登録されます")
+    return embed
+
+
+class PetDexView(discord.ui.View):
+    def __init__(self, cog: PetEndgameCog, guild_id: int, user: discord.abc.User) -> None:
+        super().__init__(timeout=300)
+        self.cog = cog
+        self.guild_id = guild_id
+        self.user = user
+        self._build_buttons()
+
+    def _build_buttons(self) -> None:
+        self.clear_items()
+        all_sp = _all_species_ordered()
+        dex = self.cog.endgame.get_dex(self.guild_id, self.user.id)
+        claims = self.cog.endgame.get_dex_claims(self.guild_id, self.user.id)
+        found = sum(1 for k, _, _ in all_sp if k in dex)
+        shiny_cnt = sum(1 for e in dex.values() if e.shiny_seen)
+
+        claimable = [
+            (k, m)
+            for k, m in DEX_MILESTONES.items()
+            if k not in claims and found >= int(m["req_species"]) and shiny_cnt >= int(m["req_shiny"])
+        ]
+        for idx, (mkey, m) in enumerate(claimable[:5]):
+            btn = discord.ui.Button(
+                label=f"{m['label']} を受取",
+                emoji="🎁",
+                style=discord.ButtonStyle.success,
+                row=idx // 3,
+            )
+
+            async def _cb(interaction: discord.Interaction, key: str = mkey, info: dict = m) -> None:
+                if not self.cog.endgame.claim_dex_milestone(self.guild_id, self.user.id, key):
+                    await interaction.response.send_message("すでに受取済みです。", ephemeral=True)
+                    return
+                self.cog.rooms.add_coins(self.guild_id, self.user.id, int(info["coins"]))
+                self.cog.pets.apply_adventure_result(self.guild_id, self.user.id, xp_gain=0, food_gain=int(info["food"]))
+                self.cog.pets.add_item(self.guild_id, self.user.id, "premium_food", int(info["premium_food"]))
+                self._build_buttons()
+                await interaction.response.edit_message(
+                    embed=_dex_embed(
+                        self.cog,
+                        self.guild_id,
+                        self.user,
+                        notice=(
+                            f"🎉 **{info['label']}** の報酬を受け取りました！"
+                            f"（🪙+{info['coins']:,} / 🍖+{info['food']} / 🍖特選おやつ×{info['premium_food']}）"
+                        ),
+                    ),
+                    view=self,
+                )
+
+            btn.callback = _cb
+            self.add_item(btn)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user.id:
+            await interaction.response.send_message("本人のみ操作できます。", ephemeral=True)
+            return False
+        return True
+
+
+# ==============================================================================
+# 5. 限界突破・覚醒システム (/pet_awaken)
+# ==============================================================================
+def _awaken_embed(
+    cog: PetEndgameCog,
+    guild_id: int,
+    user: discord.abc.User,
+    slot: int,
+    *,
+    notice: str | None = None,
+) -> discord.Embed:
+    pet = cog.pets.get_pet_slot(guild_id, user.id, slot) or cog.pets.get(guild_id, user.id)
+    coins = cog.rooms.ensure_room(guild_id, user.id, f"{user.display_name}の部屋").coins
+    if pet is None:
+        return discord.Embed(title="⭐ 限界突破・覚醒", description="ペットがいません。", color=0xE74C3C)
+
+    equip = cog.pets.get_equipped(guild_id, user.id)
+    eq_skills = cog.pets.get_equipped_skill_levels(guild_id, user.id)
+    jkey, jxp = cog.pets.get_job(guild_id, user.id, species=pet.species)
+    jlv = job_level_progress(jxp)[0]
+    cur_st = compute_combat_stats(pet, equip, job_key=jkey, job_level=jlv, equipped_skills=eq_skills)
+    cur_cp = combat_power(cur_st)
+
+    hdr = f"{notice}\n\n" if notice else ""
+    cur_stars = pet.awakening_stars if pet.awakening > 0 else "未覚醒（★0）"
+    if pet.awakening >= AWAKEN_MAX:
+        next_block = "👑 **最大覚醒（★★★★★ / 全能力+20%）に到達しています！**"
+    else:
+        nxt = pet.awakening + 1
+        cost = AWAKEN_COSTS[nxt]
+        # 覚醒後プレビュー
+        from dataclasses import replace as _dc_replace
+
+        sim_pet = _dc_replace(pet, awakening=nxt)
+        nxt_st = compute_combat_stats(sim_pet, equip, job_key=jkey, job_level=jlv, equipped_skills=eq_skills)
+        nxt_cp = combat_power(nxt_st)
+        next_block = (
+            f"• 次のランク: **{'★' * nxt}**（全能力 **+{nxt * 4}%**）\n"
+            f"• 必要コイン: **🪙 {cost:,} コイン**（所持: 🪙 {coins:,}）\n"
+            f"• 強化プレビュー: **CP {cur_cp:,} → {nxt_cp:,}**（+{nxt_cp - cur_cp:,}）\n"
+            f"　HP {cur_st.max_hp}→{nxt_st.max_hp} / 攻 {cur_st.atk}→{nxt_st.atk} / 防 {cur_st.defense}→{nxt_st.defense} / 速 {cur_st.spd}→{nxt_st.spd}"
+        )
+
+    embed = discord.Embed(
+        title=f"⭐ 限界突破・覚醒 — 枠{pet.slot}: {pet.display_name_with_shiny}",
+        description=(
+            f"{hdr}マイルームコインを使ってペットの潜在能力を解放します（1段階ごとに全能力 **+4%**、最大 **★5 / +20%**）。\n"
+            f"現在の所持コイン: **🪙 {coins:,}**"
+        ),
+        color=0xF1C40F,
+    )
+    embed.add_field(
+        name="📋 現在の状態",
+        value=(
+            f"{pet.species_info['emoji']} **{pet.display_name_with_shiny}**（Lv.{pet.level} / {element_label(pet.element)}）\n"
+            f"覚醒ランク: **{cur_stars}**（現在ボーナス: **+{pet.awakening * 4}%**）\n"
+            f"総合戦闘力: **📊 CP {cur_cp:,}**"
+        ),
+        inline=False,
+    )
+    embed.add_field(name="✨ 次の限界突破", value=next_block, inline=False)
+    return embed
+
+
+class PetAwakenView(discord.ui.View):
+    def __init__(self, cog: PetEndgameCog, guild_id: int, user: discord.abc.User, slot: int) -> None:
+        super().__init__(timeout=300)
+        self.cog = cog
+        self.guild_id = guild_id
+        self.user = user
+        self.slot = slot
+        self._build()
+
+    def _build(self) -> None:
+        self.clear_items()
+        party = self.cog.pets.get_party(self.guild_id, self.user.id)
+        if party:
+            opts = [
+                discord.SelectOption(
+                    label=f"枠{p.slot}: {p.display_name_with_shiny}（Lv.{p.level} / ★{p.awakening}）"[:100],
+                    value=str(p.slot),
+                    emoji=p.species_info["emoji"],
+                    default=(p.slot == self.slot),
+                )
+                for p in party[:MAX_PARTY_SIZE]
+            ]
+            sel = discord.ui.Select(placeholder="⭐ 限界突破するペットを選択", options=opts, row=0)
+            sel.callback = self._on_select
+            self.add_item(sel)
+
+        pet = self.cog.pets.get_pet_slot(self.guild_id, self.user.id, self.slot)
+        can_up = pet is not None and pet.awakening < AWAKEN_MAX
+        nxt_cost = AWAKEN_COSTS.get((pet.awakening + 1) if pet else 1, 0)
+        btn = discord.ui.Button(
+            label=f"★{(pet.awakening + 1) if pet else 1} へ限界突破！（🪙{nxt_cost:,}）" if can_up else "最大覚醒（★5）到達済み",
+            emoji="⭐",
+            style=discord.ButtonStyle.danger if can_up else discord.ButtonStyle.secondary,
+            disabled=not can_up,
+            row=1,
+        )
+        btn.callback = self._on_awaken
+        self.add_item(btn)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user.id:
+            await interaction.response.send_message("本人のみ操作できます。", ephemeral=True)
+            return False
+        return True
+
+    async def _on_select(self, interaction: discord.Interaction) -> None:
+        self.slot = int(interaction.data["values"][0])  # type: ignore[index]
+        self._build()
+        await interaction.response.edit_message(
+            embed=_awaken_embed(self.cog, self.guild_id, self.user, self.slot),
+            view=self,
+        )
+
+    async def _on_awaken(self, interaction: discord.Interaction) -> None:
+        pet = self.cog.pets.get_pet_slot(self.guild_id, self.user.id, self.slot)
+        if pet is None or pet.awakening >= AWAKEN_MAX:
+            await interaction.response.send_message("これ以上限界突破できません。", ephemeral=True)
+            return
+        cost = AWAKEN_COSTS[pet.awakening + 1]
+        ok, rem = self.cog.rooms.deduct_coins(self.guild_id, self.user.id, cost)
+        if not ok:
+            await interaction.response.send_message(
+                f"🪙 コインが足りません！（必要: **{cost:,}** / 所持: **{rem:,}**）",
+                ephemeral=True,
+            )
+            return
+        updated = self.cog.pets.increment_awakening(self.guild_id, self.user.id, self.slot)
+        self._build()
+        assert updated is not None
+        await interaction.response.edit_message(
+            embed=_awaken_embed(
+                self.cog,
+                self.guild_id,
+                self.user,
+                self.slot,
+                notice=f"🌟 **{updated.display_name_with_shiny}** が **★{updated.awakening}** へ限界突破しました！（全能力 +{updated.awakening * 4}% / 残コイン 🪙{rem:,}）",
+            ),
+            view=self,
+        )
+
+
+# ==============================================================================
+# 6. 育成ラボ (/pet_lab)
+# ==============================================================================
+def _lab_embed(
+    cog: PetEndgameCog,
+    guild_id: int,
+    user: discord.abc.User,
+    slot: int,
+    *,
+    notice: str | None = None,
+) -> discord.Embed:
+    pet = cog.pets.get_pet_slot(guild_id, user.id, slot) or cog.pets.get(guild_id, user.id)
+    coins = cog.rooms.ensure_room(guild_id, user.id, f"{user.display_name}の部屋").coins
+    if pet is None:
+        return discord.Embed(title="🧪 りすモン育成ラボ", description="ペットがいません。", color=0xE74C3C)
+
+    hdr = f"{notice}\n\n" if notice else ""
+    embed = discord.Embed(
+        title=f"🧪 りすモン育成ラボ — 枠{pet.slot}: {pet.display_name_with_shiny}",
+        description=(
+            f"{hdr}マイルームコインでペットの性格・個体値・色違い（シャイニー）を理想の形へカスタマイズできます！\n"
+            f"現在の所持コイン: **🪙 {coins:,}**"
+        ),
+        color=0x1ABC9C,
+    )
+    embed.add_field(
+        name="📋 選択中のペット",
+        value=(
+            f"{pet.species_info['emoji']} **{pet.display_name_with_shiny}**（Lv.{pet.level} / {element_label(pet.element)}）\n"
+            f"{format_trait_line(pet.nature, pet.is_shiny, pet.iv_bonus)}"
+        ),
+        inline=False,
+    )
+    embed.add_field(
+        name="🧬 ラボメニュー",
+        value=(
+            f"• 🌿 **性格変更ミント**（🪙 **{LAB_COSTS['mint']:,}**）：8種類の性格から好きなものへ変更\n"
+            f"• 💎 **ぎんのおうかん**（🪙 **{LAB_COSTS['bottle_cap']:,}**）：個体値ボーナスを **+1%**（最大 +10%）\n"
+            f"• ✨ **シャイニーの雫**（🪙 **{LAB_COSTS['shiny_drop']:,}**）：黄金に輝く色違い化（全能力 **+4%**）"
+        ),
+        inline=False,
+    )
+    return embed
+
+
+class PetLabView(discord.ui.View):
+    def __init__(self, cog: PetEndgameCog, guild_id: int, user: discord.abc.User, slot: int) -> None:
+        super().__init__(timeout=300)
+        self.cog = cog
+        self.guild_id = guild_id
+        self.user = user
+        self.slot = slot
+        self._build()
+
+    def _build(self) -> None:
+        self.clear_items()
+        party = self.cog.pets.get_party(self.guild_id, self.user.id)
+        if party:
+            p_opts = [
+                discord.SelectOption(
+                    label=f"枠{p.slot}: {p.display_name_with_shiny}（{get_nature(p.nature).name} / 個体+{p.iv_bonus}%）"[:100],
+                    value=str(p.slot),
+                    emoji=p.species_info["emoji"],
+                    default=(p.slot == self.slot),
+                )
+                for p in party[:MAX_PARTY_SIZE]
+            ]
+            p_sel = discord.ui.Select(placeholder="🐾 改造するペットを選択", options=p_opts, row=0)
+            p_sel.callback = self._on_pet
+            self.add_item(p_sel)
+
+        n_opts = [
+            discord.SelectOption(
+                label=f"{n.name}（🪙{LAB_COSTS['mint']:,}）",
+                value=k,
+                emoji="🌿",
+                description=n.desc[:100],
+            )
+            for k, n in NATURES.items()
+        ]
+        n_sel = discord.ui.Select(placeholder=f"🌿 性格変更ミントを使う（🪙{LAB_COSTS['mint']:,}）", options=n_opts, row=1)
+        n_sel.callback = self._on_mint
+        self.add_item(n_sel)
+
+        pet = self.cog.pets.get_pet_slot(self.guild_id, self.user.id, self.slot)
+        iv_maxed = pet is None or pet.iv_bonus >= 10
+        sh_done = pet is None or pet.is_shiny
+
+        btn_cap = discord.ui.Button(
+            label=f"ぎんのおうかん +1%（🪙{LAB_COSTS['bottle_cap']:,}）" if not iv_maxed else "個体値MAX（+10%）",
+            emoji="💎",
+            style=discord.ButtonStyle.primary if not iv_maxed else discord.ButtonStyle.secondary,
+            disabled=iv_maxed,
+            row=2,
+        )
+        btn_cap.callback = self._on_cap
+        self.add_item(btn_cap)
+
+        btn_shiny = discord.ui.Button(
+            label=f"シャイニーの雫（🪙{LAB_COSTS['shiny_drop']:,}）" if not sh_done else "すでに色違い✨",
+            emoji="✨",
+            style=discord.ButtonStyle.danger if not sh_done else discord.ButtonStyle.secondary,
+            disabled=sh_done,
+            row=2,
+        )
+        btn_shiny.callback = self._on_shiny
+        self.add_item(btn_shiny)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user.id:
+            await interaction.response.send_message("本人のみ操作できます。", ephemeral=True)
+            return False
+        return True
+
+    async def _on_pet(self, interaction: discord.Interaction) -> None:
+        self.slot = int(interaction.data["values"][0])  # type: ignore[index]
+        self._build()
+        await interaction.response.edit_message(
+            embed=_lab_embed(self.cog, self.guild_id, self.user, self.slot),
+            view=self,
+        )
+
+    async def _on_mint(self, interaction: discord.Interaction) -> None:
+        nkey = str(interaction.data["values"][0])  # type: ignore[index]
+        cost = LAB_COSTS["mint"]
+        ok, rem = self.cog.rooms.deduct_coins(self.guild_id, self.user.id, cost)
+        if not ok:
+            await interaction.response.send_message(
+                f"🪙 コインが足りません！（必要: **{cost:,}** / 所持: **{rem:,}**）",
+                ephemeral=True,
+            )
+            return
+        updated = self.cog.pets.set_nature(self.guild_id, self.user.id, nkey, slot=self.slot)
+        self._build()
+        nat = get_nature(nkey)
+        assert updated is not None
+        await interaction.response.edit_message(
+            embed=_lab_embed(
+                self.cog,
+                self.guild_id,
+                self.user,
+                self.slot,
+                notice=f"🌿 **{updated.display_name_with_shiny}** の性格を **{nat.name}**（{nat.desc}）に変更しました！（残コイン 🪙{rem:,}）",
+            ),
+            view=self,
+        )
+
+    async def _on_cap(self, interaction: discord.Interaction) -> None:
+        pet = self.cog.pets.get_pet_slot(self.guild_id, self.user.id, self.slot)
+        if pet is None or pet.iv_bonus >= 10:
+            await interaction.response.send_message("すでに個体値ボーナスが最大（+10%）です。", ephemeral=True)
+            return
+        cost = LAB_COSTS["bottle_cap"]
+        ok, rem = self.cog.rooms.deduct_coins(self.guild_id, self.user.id, cost)
+        if not ok:
+            await interaction.response.send_message(
+                f"🪙 コインが足りません！（必要: **{cost:,}** / 所持: **{rem:,}**）",
+                ephemeral=True,
+            )
+            return
+        updated = self.cog.pets.boost_iv(self.guild_id, self.user.id, delta=1, slot=self.slot)
+        self._build()
+        assert updated is not None
+        await interaction.response.edit_message(
+            embed=_lab_embed(
+                self.cog,
+                self.guild_id,
+                self.user,
+                self.slot,
+                notice=f"💎 **{updated.display_name_with_shiny}** の個体値ボーナスが **+{updated.iv_bonus}%** にアップしました！（残コイン 🪙{rem:,}）",
+            ),
+            view=self,
+        )
+
+    async def _on_shiny(self, interaction: discord.Interaction) -> None:
+        pet = self.cog.pets.get_pet_slot(self.guild_id, self.user.id, self.slot)
+        if pet is None or pet.is_shiny:
+            await interaction.response.send_message("すでに色違い（シャイニー）です！", ephemeral=True)
+            return
+        cost = LAB_COSTS["shiny_drop"]
+        ok, rem = self.cog.rooms.deduct_coins(self.guild_id, self.user.id, cost)
+        if not ok:
+            await interaction.response.send_message(
+                f"🪙 コインが足りません！（必要: **{cost:,}** / 所持: **{rem:,}**）",
+                ephemeral=True,
+            )
+            return
+        updated = self.cog.pets.set_shiny(self.guild_id, self.user.id, slot=self.slot)
+        if updated is not None:
+            self.cog.endgame.sync_dex_from_party(self.guild_id, self.user.id, [updated])
+        self._build()
+        assert updated is not None
+        await interaction.response.edit_message(
+            embed=_lab_embed(
+                self.cog,
+                self.guild_id,
+                self.user,
+                self.slot,
+                notice=f"✨🌈 **{updated.display_name_with_shiny}** がまばゆく輝き、**色違い（シャイニー）** になりました！（全能力+4% / 残コイン 🪙{rem:,}）",
+            ),
+            view=self,
+        )
+
+
+# ==============================================================================
+# 7. 控えペットの放置遠征 (/pet_expedition)
+# ==============================================================================
+def _expedition_embed(
+    cog: PetEndgameCog,
+    guild_id: int,
+    user: discord.abc.User,
+    *,
+    notice: str | None = None,
+) -> discord.Embed:
+    party = cog.pets.get_party(guild_id, user.id)
+    active = cog.pets.get(guild_id, user.id)
+    active_slot = active.slot if active else 1
+    exps = cog.endgame.get_expeditions(guild_id, user.id)
+    exp_by_slot = {e.slot: e for e in exps}
+
+    active_lines: list[str] = []
+    for e in exps:
+        p = next((x for x in party if x.slot == e.slot), None)
+        pname = f"{p.species_info['emoji']} **{p.display_name_with_shiny}**" if p else f"枠{e.slot}"
+        c = EXPEDITION_COURSES.get(e.course_key, EXPEDITION_COURSES["short"])
+        if e.is_done:
+            st = "✅ **帰還完了！（報酬受取可能）**"
+        else:
+            st = f"⏳ 帰還まで <t:{int(e.ends_at)}:R>"
+        active_lines.append(f"`枠{e.slot}` {pname} — {c['name']}\n　{st}")
+
+    standby = [p for p in party if p.slot != active_slot and p.slot not in exp_by_slot]
+    standby_txt = (
+        "\n".join(f"`枠{p.slot}` {p.species_info['emoji']} **{p.display_name_with_shiny}**（Lv.{p.level}）" for p in standby)
+        if standby
+        else "派遣可能な控えペットがいません（育成中以外のペットを派遣できます）"
+    )
+
+    course_lines = [
+        f"• **{c['name']}** — 🪙{c['coins_range'][0]:,}〜{c['coins_range'][1]:,} / 🍖+{c['food']} / ⭐+{c['xp']} / 素材×{c['mat_count']}"
+        for c in EXPEDITION_COURSES.values()
+    ]
+    hdr = f"{notice}\n\n" if notice else ""
+    embed = discord.Embed(
+        title=f"🗺️ {user.display_name} の控えペット遠征",
+        description=(
+            f"{hdr}育成中（枠{active_slot}）以外の**控えペット**を遠征へ送り出すと、時間経過でコイン・素材・エサ・経験値を持ち帰ります！"
+        ),
+        color=0x2ECC71,
+    )
+    embed.add_field(
+        name=f"🚀 遠征中のペット（{len(exps)}匹）",
+        value="\n".join(active_lines) if active_lines else "現在遠征中のペットはいません。",
+        inline=False,
+    )
+    embed.add_field(name="🐾 派遣できる控えペット", value=standby_txt, inline=False)
+    embed.add_field(name="📍 遠征コース一覧", value="\n".join(course_lines), inline=False)
+    return embed
+
+
+class PetExpeditionView(discord.ui.View):
+    def __init__(self, cog: PetEndgameCog, guild_id: int, user: discord.abc.User, selected_course: str = "medium") -> None:
+        super().__init__(timeout=300)
+        self.cog = cog
+        self.guild_id = guild_id
+        self.user = user
+        self.selected_course = selected_course
+        self._build()
+
+    def _build(self) -> None:
+        self.clear_items()
+        party = self.cog.pets.get_party(self.guild_id, self.user.id)
+        active = self.cog.pets.get(self.guild_id, self.user.id)
+        active_slot = active.slot if active else 1
+        exps = self.cog.endgame.get_expeditions(self.guild_id, self.user.id)
+        exp_slots = {e.slot for e in exps}
+        standby = [p for p in party if p.slot != active_slot and p.slot not in exp_slots]
+
+        c_opts = [
+            discord.SelectOption(
+                label=c["name"][:100],
+                value=k,
+                default=(k == self.selected_course),
+                description=f"🪙{c['coins_range'][0]}~{c['coins_range'][1]} / 🍖+{c['food']} / 素材×{c['mat_count']}",
+            )
+            for k, c in EXPEDITION_COURSES.items()
+        ]
+        c_sel = discord.ui.Select(placeholder="📍 遠征コースを選択", options=c_opts, row=0)
+        c_sel.callback = self._on_course
+        self.add_item(c_sel)
+
+        if standby:
+            p_opts = [
+                discord.SelectOption(
+                    label=f"枠{p.slot}: {p.display_name_with_shiny}（Lv.{p.level}）を遠征に出す"[:100],
+                    value=str(p.slot),
+                    emoji=p.species_info["emoji"],
+                )
+                for p in standby[:MAX_PARTY_SIZE]
+            ]
+            p_sel = discord.ui.Select(placeholder="🚀 遠征に送り出す控えペットを選択", options=p_opts, row=1)
+            p_sel.callback = self._on_dispatch
+            self.add_item(p_sel)
+
+        done_cnt = sum(1 for e in exps if e.is_done)
+        btn_claim = discord.ui.Button(
+            label=f"完了した遠征報酬を受け取る（{done_cnt}件）" if done_cnt else "完了した遠征はまだありません",
+            emoji="🎁",
+            style=discord.ButtonStyle.success if done_cnt else discord.ButtonStyle.secondary,
+            disabled=(done_cnt == 0),
+            row=2,
+        )
+        btn_claim.callback = self._on_claim
+        self.add_item(btn_claim)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user.id:
+            await interaction.response.send_message("本人のみ操作できます。", ephemeral=True)
+            return False
+        return True
+
+    async def _on_course(self, interaction: discord.Interaction) -> None:
+        self.selected_course = str(interaction.data["values"][0])  # type: ignore[index]
+        self._build()
+        await interaction.response.edit_message(
+            embed=_expedition_embed(self.cog, self.guild_id, self.user),
+            view=self,
+        )
+
+    async def _on_dispatch(self, interaction: discord.Interaction) -> None:
+        slot = int(interaction.data["values"][0])  # type: ignore[index]
+        pet = self.cog.pets.get_pet_slot(self.guild_id, self.user.id, slot)
+        if pet is None:
+            await interaction.response.send_message("ペットが見つかりませんでした。", ephemeral=True)
+            return
+        exp = self.cog.endgame.start_expedition(self.guild_id, self.user.id, slot, self.selected_course)
+        c = EXPEDITION_COURSES[exp.course_key]
+        self._build()
+        await interaction.response.edit_message(
+            embed=_expedition_embed(
+                self.cog,
+                self.guild_id,
+                self.user,
+                notice=f"🚀 **枠{slot}: {pet.display_name_with_shiny}** を **{c['name']}** へ送り出しました！（帰還: <t:{int(exp.ends_at)}:R>）",
+            ),
+            view=self,
+        )
+
+    async def _on_claim(self, interaction: discord.Interaction) -> None:
+        exps = self.cog.endgame.get_expeditions(self.guild_id, self.user.id)
+        done = [e for e in exps if e.is_done]
+        if not done:
+            await interaction.response.send_message("まだ完了した遠征はありません。", ephemeral=True)
+            return
+        total_coins = 0
+        total_food = 0
+        total_xp = 0
+        got_items: list[str] = []
+        for e in done:
+            claimed = self.cog.endgame.claim_expedition(self.guild_id, self.user.id, e.slot)
+            if claimed is None:
+                continue
+            r = roll_expedition_rewards(claimed.course_key)
+            total_coins += int(r["coins"])
+            total_food += int(r["food"])
+            total_xp += int(r["xp"])
+            for mk in r["materials"]:
+                self.cog.pets.add_item(self.guild_id, self.user.id, mk, 1)
+                it = ITEMS.get(mk)
+                if it:
+                    got_items.append(f"{it['emoji']}{it['name']}")
+            if r["bonus_item"]:
+                self.cog.pets.add_item(self.guild_id, self.user.id, r["bonus_item"], 1)
+                it = ITEMS.get(r["bonus_item"])
+                if it:
+                    got_items.append(f"{it['emoji']}{it['name']}")
+
+        self.cog.rooms.add_coins(self.guild_id, self.user.id, total_coins)
+        self.cog.pets.apply_adventure_result(self.guild_id, self.user.id, xp_gain=total_xp, food_gain=total_food)
+        item_txt = "・".join(got_items) if got_items else "なし"
+        self._build()
+        await interaction.response.edit_message(
+            embed=_expedition_embed(
+                self.cog,
+                self.guild_id,
+                self.user,
+                notice=(
+                    f"🎁 **{len(done)}件の遠征報酬** を受け取りました！\n"
+                    f"🪙 コイン **+{total_coins:,}** ／ 🍖 エサ **+{total_food}** ／ ⭐ 成長 **+{total_xp}**\n"
+                    f"📦 獲得アイテム: {item_txt}"
+                ),
+            ),
+            view=self,
+        )
+
+
+# ==============================================================================
 # Cog本体
 # ==============================================================================
 class PetEndgameCog(commands.Cog):
@@ -584,6 +1260,64 @@ class PetEndgameCog(commands.Cog):
             return
         self._egg_msg_cd[key] = now
         self.endgame.add_egg_steps(message.guild.id, message.author.id, 1)
+
+    # --- /pet_dex ---
+    @app_commands.command(name="pet_dex", description="りすモン図鑑（全12種・色違い記録）の確認とコンプリート報酬の受取を行います")
+    @app_commands.guild_only()
+    async def pet_dex(self, interaction: discord.Interaction) -> None:
+        assert interaction.guild is not None
+        party = self.pets.get_party(interaction.guild.id, interaction.user.id)
+        self.endgame.sync_dex_from_party(interaction.guild.id, interaction.user.id, party)
+        await interaction.response.send_message(
+            embed=_dex_embed(self, interaction.guild.id, interaction.user),
+            view=PetDexView(self, interaction.guild.id, interaction.user),
+            ephemeral=True,
+        )
+
+    # --- /pet_awaken ---
+    @app_commands.command(name="pet_awaken", description="マイルームコインでペットを限界突破・覚醒（★1〜★5、全能力最大+20%）させます")
+    @app_commands.guild_only()
+    async def pet_awaken(self, interaction: discord.Interaction) -> None:
+        assert interaction.guild is not None
+        active = self.pets.get(interaction.guild.id, interaction.user.id)
+        if active is None:
+            await interaction.response.send_message("先に `/pet adopt` でペットを迎えてください。", ephemeral=True)
+            return
+        await interaction.response.send_message(
+            embed=_awaken_embed(self, interaction.guild.id, interaction.user, active.slot),
+            view=PetAwakenView(self, interaction.guild.id, interaction.user, active.slot),
+            ephemeral=True,
+        )
+
+    # --- /pet_lab ---
+    @app_commands.command(name="pet_lab", description="育成ラボ：コインで性格変更ミント・ぎんのおうかん・シャイニーの雫を使用します")
+    @app_commands.guild_only()
+    async def pet_lab(self, interaction: discord.Interaction) -> None:
+        assert interaction.guild is not None
+        active = self.pets.get(interaction.guild.id, interaction.user.id)
+        if active is None:
+            await interaction.response.send_message("先に `/pet adopt` でペットを迎えてください。", ephemeral=True)
+            return
+        await interaction.response.send_message(
+            embed=_lab_embed(self, interaction.guild.id, interaction.user, active.slot),
+            view=PetLabView(self, interaction.guild.id, interaction.user, active.slot),
+            ephemeral=True,
+        )
+
+    # --- /pet_expedition ---
+    @app_commands.command(name="pet_expedition", description="育成中以外の控えペットを放置遠征（1h/3h/6h）へ送り出し、コインや素材を集めます")
+    @app_commands.guild_only()
+    async def pet_expedition(self, interaction: discord.Interaction) -> None:
+        assert interaction.guild is not None
+        party = self.pets.get_party(interaction.guild.id, interaction.user.id)
+        if not party:
+            await interaction.response.send_message("先に `/pet adopt` でペットを迎えてください。", ephemeral=True)
+            return
+        await interaction.response.send_message(
+            embed=_expedition_embed(self, interaction.guild.id, interaction.user),
+            view=PetExpeditionView(self, interaction.guild.id, interaction.user),
+            ephemeral=True,
+        )
 
 
 async def setup(bot: commands.Bot) -> None:

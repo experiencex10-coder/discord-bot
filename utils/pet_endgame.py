@@ -9,12 +9,100 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from utils.pet_adventure import CombatStats, _calc_damage, compute_combat_stats
+from utils.pet_adventure import ITEMS, CombatStats, _calc_damage, compute_combat_stats
 from utils.pet_elements import ELEMENT_KEYS, element_effectiveness_tag, element_label, element_multiplier
 from utils.pet_traits import roll_iv_bonus, roll_nature, roll_shiny
-from utils.pets import DATA_DIR, Pet
+from utils.pets import DATA_DIR, Pet, evolution_stage
 
 ENDGAME_DB = DATA_DIR / "pet_endgame.db"
+
+AWAKEN_MAX = 5
+AWAKEN_COSTS: dict[int, int] = {
+    1: 1000,
+    2: 2000,
+    3: 3500,
+    4: 5500,
+    5: 8000,
+}
+
+LAB_COSTS: dict[str, int] = {
+    "mint": 800,         # 性格変更ミント
+    "bottle_cap": 600,   # ぎんのおうかん（個体値+1%、上限+10%）
+    "shiny_drop": 8000,  # シャイニーの雫（色違い化）
+}
+
+DEX_MILESTONES: dict[str, dict] = {
+    "species_3": {
+        "label": "図鑑 3種発見",
+        "req_species": 3,
+        "req_shiny": 0,
+        "coins": 500,
+        "food": 3,
+        "premium_food": 1,
+    },
+    "species_6": {
+        "label": "図鑑 6種発見",
+        "req_species": 6,
+        "req_shiny": 0,
+        "coins": 1200,
+        "food": 6,
+        "premium_food": 2,
+    },
+    "species_9": {
+        "label": "図鑑 9種発見",
+        "req_species": 9,
+        "req_shiny": 0,
+        "coins": 2500,
+        "food": 10,
+        "premium_food": 3,
+    },
+    "species_12": {
+        "label": "図鑑 全12種コンプリート",
+        "req_species": 12,
+        "req_shiny": 0,
+        "coins": 6000,
+        "food": 15,
+        "premium_food": 5,
+    },
+    "shiny_1": {
+        "label": "初の色違い（シャイニー）発見",
+        "req_species": 0,
+        "req_shiny": 1,
+        "coins": 2000,
+        "food": 5,
+        "premium_food": 2,
+    },
+}
+
+EXPEDITION_COURSES: dict[str, dict] = {
+    "short": {
+        "name": "🌲 近くの森を探索（1時間）",
+        "duration_sec": 3600,
+        "coins_range": (180, 280),
+        "food": 2,
+        "xp": 2,
+        "mat_count": 1,
+        "bonus_food_chance": 0.10,
+    },
+    "medium": {
+        "name": "⛰️ 古代遺跡の調査（3時間）",
+        "duration_sec": 10800,
+        "coins_range": (500, 750),
+        "food": 4,
+        "xp": 5,
+        "mat_count": 2,
+        "bonus_food_chance": 0.25,
+    },
+    "long": {
+        "name": "🌌 星界の秘境遠征（6時間）",
+        "duration_sec": 21600,
+        "coins_range": (1100, 1600),
+        "food": 8,
+        "xp": 10,
+        "mat_count": 3,
+        "bonus_food_chance": 0.50,
+    },
+}
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS tower_records (
@@ -47,7 +135,76 @@ CREATE TABLE IF NOT EXISTS pet_eggs (
     last_warm_at REAL NOT NULL DEFAULT 0,
     PRIMARY KEY (guild_id, user_id)
 );
+CREATE TABLE IF NOT EXISTS pet_dex (
+    guild_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    species TEXT NOT NULL,
+    max_stage INTEGER NOT NULL DEFAULT 1,
+    shiny_seen INTEGER NOT NULL DEFAULT 0,
+    first_seen_at REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (guild_id, user_id, species)
+);
+CREATE TABLE IF NOT EXISTS pet_dex_claims (
+    guild_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    milestone_key TEXT NOT NULL,
+    claimed_at REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (guild_id, user_id, milestone_key)
+);
+CREATE TABLE IF NOT EXISTS pet_expeditions (
+    guild_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    slot INTEGER NOT NULL,
+    course_key TEXT NOT NULL,
+    started_at REAL NOT NULL,
+    ends_at REAL NOT NULL,
+    PRIMARY KEY (guild_id, user_id, slot)
+);
 """
+
+
+@dataclass
+class DexEntry:
+    species: str
+    max_stage: int
+    shiny_seen: bool
+    first_seen_at: float
+
+
+@dataclass
+class PetExpedition:
+    guild_id: int
+    user_id: int
+    slot: int
+    course_key: str
+    started_at: float
+    ends_at: float
+
+    @property
+    def is_done(self) -> bool:
+        return time.time() >= self.ends_at
+
+
+def roll_expedition_rewards(course_key: str) -> dict:
+    """遠征完了時の報酬を抽選して返す。"""
+    c = EXPEDITION_COURSES.get(course_key, EXPEDITION_COURSES["short"])
+    lo, hi = c["coins_range"]
+    coins = random.randint(int(lo), int(hi))
+    food = int(c["food"])
+    xp = int(c["xp"])
+    mat_keys = [k for k, v in ITEMS.items() if v.get("kind") == "material"]
+    materials: list[str] = []
+    if mat_keys:
+        for _ in range(int(c["mat_count"])):
+            materials.append(random.choice(mat_keys))
+    bonus_item = "premium_food" if random.random() < float(c.get("bonus_food_chance", 0.0)) else None
+    return {
+        "coins": coins,
+        "food": food,
+        "xp": xp,
+        "materials": materials,
+        "bonus_item": bonus_item,
+    }
 
 
 @dataclass
@@ -233,6 +390,140 @@ class PetEndgameStore:
         with self._lock:
             self._conn.execute("DELETE FROM pet_eggs WHERE guild_id = ? AND user_id = ?", (guild_id, user_id))
             self._conn.commit()
+
+    # --- りすモン図鑑 ---
+    def sync_dex_from_party(self, guild_id: int, user_id: int, party: list[Pet]) -> None:
+        """手持ちパーティの種族・進化段階・色違い発見を図鑑へ自動登録する。"""
+        if not party:
+            return
+        now = time.time()
+        with self._lock:
+            for p in party:
+                st = evolution_stage(p.level)
+                sh = 1 if p.is_shiny else 0
+                self._conn.execute(
+                    """
+                    INSERT INTO pet_dex (guild_id, user_id, species, max_stage, shiny_seen, first_seen_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(guild_id, user_id, species) DO UPDATE SET
+                        max_stage = MAX(pet_dex.max_stage, excluded.max_stage),
+                        shiny_seen = MAX(pet_dex.shiny_seen, excluded.shiny_seen)
+                    """,
+                    (guild_id, user_id, p.species, st, sh, now),
+                )
+            self._conn.commit()
+
+    def get_dex(self, guild_id: int, user_id: int) -> dict[str, DexEntry]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT species, max_stage, shiny_seen, first_seen_at
+                FROM pet_dex WHERE guild_id = ? AND user_id = ?
+                """,
+                (guild_id, user_id),
+            ).fetchall()
+        return {
+            str(r[0]): DexEntry(
+                species=str(r[0]),
+                max_stage=int(r[1]),
+                shiny_seen=bool(r[2]),
+                first_seen_at=float(r[3]),
+            )
+            for r in rows
+        }
+
+    def get_dex_claims(self, guild_id: int, user_id: int) -> set[str]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT milestone_key FROM pet_dex_claims WHERE guild_id = ? AND user_id = ?",
+                (guild_id, user_id),
+            ).fetchall()
+        return {str(r[0]) for r in rows}
+
+    def claim_dex_milestone(self, guild_id: int, user_id: int, milestone_key: str) -> bool:
+        now = time.time()
+        with self._lock:
+            cur = self._conn.execute(
+                """
+                INSERT OR IGNORE INTO pet_dex_claims (guild_id, user_id, milestone_key, claimed_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (guild_id, user_id, milestone_key, now),
+            )
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    # --- 控えペットの放置遠征 ---
+    def get_expeditions(self, guild_id: int, user_id: int) -> list[PetExpedition]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT guild_id, user_id, slot, course_key, started_at, ends_at
+                FROM pet_expeditions
+                WHERE guild_id = ? AND user_id = ?
+                ORDER BY slot ASC
+                """,
+                (guild_id, user_id),
+            ).fetchall()
+        return [
+            PetExpedition(
+                guild_id=int(r[0]),
+                user_id=int(r[1]),
+                slot=int(r[2]),
+                course_key=str(r[3]),
+                started_at=float(r[4]),
+                ends_at=float(r[5]),
+            )
+            for r in rows
+        ]
+
+    def start_expedition(self, guild_id: int, user_id: int, slot: int, course_key: str) -> PetExpedition:
+        c = EXPEDITION_COURSES.get(course_key, EXPEDITION_COURSES["short"])
+        now = time.time()
+        ends = now + float(c["duration_sec"])
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO pet_expeditions (guild_id, user_id, slot, course_key, started_at, ends_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(guild_id, user_id, slot) DO UPDATE SET
+                    course_key = excluded.course_key,
+                    started_at = excluded.started_at,
+                    ends_at = excluded.ends_at
+                """,
+                (guild_id, user_id, slot, course_key, now, ends),
+            )
+            self._conn.commit()
+        return PetExpedition(guild_id, user_id, slot, course_key, now, ends)
+
+    def claim_expedition(self, guild_id: int, user_id: int, slot: int) -> PetExpedition | None:
+        with self._lock:
+            r = self._conn.execute(
+                """
+                SELECT guild_id, user_id, slot, course_key, started_at, ends_at
+                FROM pet_expeditions
+                WHERE guild_id = ? AND user_id = ? AND slot = ?
+                """,
+                (guild_id, user_id, slot),
+            ).fetchone()
+            if r is None:
+                return None
+            exp = PetExpedition(
+                guild_id=int(r[0]),
+                user_id=int(r[1]),
+                slot=int(r[2]),
+                course_key=str(r[3]),
+                started_at=float(r[4]),
+                ends_at=float(r[5]),
+            )
+            if not exp.is_done:
+                return None
+            self._conn.execute(
+                "DELETE FROM pet_expeditions WHERE guild_id = ? AND user_id = ? AND slot = ?",
+                (guild_id, user_id, slot),
+            )
+            self._conn.commit()
+        return exp
 
 
 # ==============================================================================

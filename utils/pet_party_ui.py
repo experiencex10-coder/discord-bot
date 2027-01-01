@@ -9,6 +9,7 @@ import discord
 
 from utils.pet_adventure import (
     DUNGEONS,
+    combat_power,
     compute_combat_stats,
     is_battle_time,
     simulate_tag_pvp_battle,
@@ -48,25 +49,29 @@ def build_party_embed(
     from utils.pet_traits import get_nature
 
     lines: list[str] = []
+    total_cp = 0
     for p in party:
         jkey, jxp = cog.store.get_job(guild_id, user_id, species=p.species)
         jinfo = get_job_info(jkey)
+        jlv = job_level_progress(jxp)[0]
         st = compute_combat_stats(
-            p, equip, job_key=jkey, job_level=job_level_progress(jxp)[0], equipped_skills=eq_skills
+            p, equip, job_key=jkey, job_level=jlv, equipped_skills=eq_skills
         )
+        cp = combat_power(st)
+        total_cp += cp
         nat = get_nature(p.nature)
-        sh = "✨" if p.is_shiny else ""
         mark = "⭐【育成中】" if p.slot == active_slot else ""
         lines.append(
-            f"`枠{p.slot}` {p.species_info['emoji']} {sh}**{p.name}**（{element_label(p.element)} / Lv.{p.level} / {jinfo['emoji']}{jinfo['name']} / {nat.name}）{mark}\n"
-            f"　HP:{st.max_hp} / 攻:{st.atk} / 防:{st.defense} / 速:{st.spd} / 個体+{p.iv_bonus}%"
+            f"`枠{p.slot}` {p.species_info['emoji']} **{p.display_name_with_shiny}**（{element_label(p.element)} / Lv.{p.level} / {jinfo['emoji']}{jinfo['name']}Lv.{jlv}）{mark}\n"
+            f"　📊 **CP {cp:,}** ｜ HP:{st.max_hp} 攻:{st.atk} 防:{st.defense} 速:{st.spd} ｜ {nat.name}・個体+{p.iv_bonus}%"
         )
 
     header = f"{notice}\n\n" if notice else ""
     embed = discord.Embed(
         title=f"🐾 {display_name} のりすモンパーティ（{len(party)} / {MAX_PARTY_SIZE}匹）",
         description=(
-            f"{header}最大 **{MAX_PARTY_SIZE}匹** まで所持でき、育成するペットをいつでも切り替えられます。\n"
+            f"{header}パーティ合計戦闘力: **📊 CP {total_cp:,}**\n"
+            f"最大 **{MAX_PARTY_SIZE}匹** まで所持でき、育成するペットをいつでも切り替えられます。\n"
             "属性相性：`🔥火 > 🌿草 > 💧水 > 🔥火`（有利×2.0 / 不利×0.5）・`✨光 ↔ 🌙闇`（相互×1.5）"
         ),
         color=0x5865F2,
