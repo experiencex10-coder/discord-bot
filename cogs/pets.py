@@ -603,6 +603,26 @@ def _job_xp_note(job_key: str, gain: int, old_lv: int, new_lv: int) -> str:
     return note
 
 
+from pathlib import Path
+
+RAID_ASSET_DIR = Path(__file__).resolve().parent.parent / "assets" / "raids"
+
+
+def raid_boss_image_path(tier_key: str) -> Path | None:
+    for ext in (".webp", ".png", ".jpg"):
+        p = RAID_ASSET_DIR / f"{tier_key}{ext}"
+        if p.exists():
+            return p
+    return None
+
+
+def raid_boss_file(tier_key: str) -> discord.File | None:
+    p = raid_boss_image_path(tier_key)
+    if p is None:
+        return None
+    return discord.File(p, filename=f"raid_{tier_key}{p.suffix}")
+
+
 def build_raid_embed(session: RaidSession, guild: discord.Guild | None) -> discord.Embed:
     remaining = max(0, int(session.ends_at - time.time()))
     mins, secs = divmod(remaining, 60)
@@ -670,6 +690,9 @@ def build_raid_embed(session: RaidSession, guild: discord.Guild | None) -> disco
         embed.set_footer(text="【超巨大ボス補正】通常4秒 / 必殺12秒 / 応援10秒 CD ｜ 合体ゲージ100%で「🌟合体技」発動！")
     else:
         embed.set_footer(text="通常8秒 / 必殺25秒 / 応援20秒 CD ｜ 20秒以内の連続攻撃でChain上昇・ゲージ100%で合体技！")
+    boss_img = raid_boss_image_path(session.tier_key)
+    if boss_img is not None:
+        embed.set_image(url=f"attachment://raid_{session.tier_key}{boss_img.suffix}")
     return embed
 
 
@@ -3385,11 +3408,20 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         session = RaidSession.create(guild.id, channel.id, tier_key)
         self._active_raids[channel.id] = session
         view = RaidBossView(self, session)
-        msg = await channel.send(
-            content=announce_text,
-            embed=build_raid_embed(session, guild),
-            view=view,
-        )
+        bfile = raid_boss_file(tier_key)
+        if bfile is not None:
+            msg = await channel.send(
+                content=announce_text,
+                embed=build_raid_embed(session, guild),
+                file=bfile,
+                view=view,
+            )
+        else:
+            msg = await channel.send(
+                content=announce_text,
+                embed=build_raid_embed(session, guild),
+                view=view,
+            )
         view.message = msg
         return session
 
@@ -3427,10 +3459,18 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         session = RaidSession.create(guild.id, interaction.channel.id, tier.value)
         self._active_raids[interaction.channel.id] = session
         view = RaidBossView(self, session)
-        await interaction.response.send_message(
-            embed=build_raid_embed(session, guild),
-            view=view,
-        )
+        bfile = raid_boss_file(tier.value)
+        if bfile is not None:
+            await interaction.response.send_message(
+                embed=build_raid_embed(session, guild),
+                file=bfile,
+                view=view,
+            )
+        else:
+            await interaction.response.send_message(
+                embed=build_raid_embed(session, guild),
+                view=view,
+            )
         view.message = await interaction.original_response()
 
     @app_commands.command(name="scout", description="運とタイミングで特別なりすモンをスカウトします")
