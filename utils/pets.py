@@ -1575,7 +1575,21 @@ class PetStore:
                     ),
                 )
                 self._conn.commit()
-            return updated, old_level, updated.level
+        sp_gain = (
+            max(0, int(battle_win)) * 5
+            + max(0, int(battle_loss)) * 2
+            + max(0, int(dungeon_clear)) * 6
+            + max(0, int(raid_clear)) * 10
+            + (2 if int(raid_damage) > 0 and int(raid_clear) == 0 else 0)
+        )
+        if sp_gain > 0:
+            try:
+                from utils.pet_endgame import grant_sphere_points
+
+                grant_sphere_points(guild_id, user_id, sp_gain)
+            except Exception:
+                pass
+        return updated, old_level, updated.level
 
     def set_species(self, guild_id: int, user_id: int, species: str, new_name: str | None = None) -> Pet | None:
         """スカウトした特別りすモンを相棒として迎える（レベル・育成は引き継ぐ）。"""

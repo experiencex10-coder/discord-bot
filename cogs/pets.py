@@ -216,12 +216,14 @@ def pet_embed(
     if stats is not None:
         cp = combat_power(stats)
         jl = f"ジョブ: **{job_label}**\n" if job_label else ""
+        sp_tag = "💠**盤面制覇 (45/45)**" if stats.sphere_completed else f"💠スフィア盤: **{stats.sphere_unlocked}/45**"
         embed.add_field(
             name=f"⚔️ 戦闘ステータス（総合CP: {cp:,}）",
             value=(
                 f"{jl}"
                 f"HP **{stats.max_hp}** ／ 攻 **{stats.atk}** ／ 防 **{stats.defense}** ／ 速 **{stats.spd}** ／ 会心 **{int(round(stats.crit_rate * 100))}%**\n"
-                f"装備: {stats.equip_label} ／ スキル: {stats.equipped_skill_labels}"
+                f"装備: {stats.equip_label} ／ スキル: {stats.equipped_skill_labels}\n"
+                f"{sp_tag}（`/pet_sphere` で強化）"
             )[:1024],
             inline=False,
         )
@@ -275,12 +277,14 @@ def pet_status_embed(
     if stats is not None:
         cp = combat_power(stats)
         jl = f"ジョブ: **{job_label}**\n" if job_label else ""
+        sp_tag = "💠**盤面制覇 (45/45)**" if stats.sphere_completed else f"💠スフィア盤: **{stats.sphere_unlocked}/45**"
         embed.add_field(
             name=f"⚔️ 戦闘ステータス（総合CP: {cp:,}）",
             value=(
                 f"{jl}"
                 f"HP **{stats.max_hp}** ／ 攻 **{stats.atk}** ／ 防 **{stats.defense}** ／ 速 **{stats.spd}** ／ 会心 **{int(round(stats.crit_rate * 100))}%**\n"
-                f"装備: {stats.equip_label} ／ スキル: {stats.equipped_skill_labels}"
+                f"装備: {stats.equip_label} ／ スキル: {stats.equipped_skill_labels}\n"
+                f"{sp_tag}（`/pet_sphere` で強化）"
             )[:1024],
             inline=False,
         )
@@ -1975,16 +1979,23 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             else:
                 await interaction.response.send_message(result.message, ephemeral=True)
             return
+        try:
+            from utils.pet_endgame import grant_sphere_points
+
+            grant_sphere_points(guild.id, member.id, 1)
+            care_msg = f"{result.message}（💠 +1 SP）"
+        except Exception:
+            care_msg = result.message
         if from_button:
             self._remember_private_panel(interaction, member)
             await interaction.response.defer()
         else:
             await interaction.response.defer(ephemeral=True)
-        await self.refresh_owner_panel(guild, member, result.pet, content=result.message)
+        await self.refresh_owner_panel(guild, member, result.pet, content=care_msg)
         if interaction.response.is_done() and not from_button:
-            await interaction.followup.send(result.message, ephemeral=True)
+            await interaction.followup.send(care_msg, ephemeral=True)
         elif from_button:
-            await interaction.followup.send(result.message, ephemeral=True)
+            await interaction.followup.send(care_msg, ephemeral=True)
 
     async def finish_adopt(
         self,

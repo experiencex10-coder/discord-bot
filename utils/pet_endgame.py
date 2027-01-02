@@ -160,6 +160,22 @@ CREATE TABLE IF NOT EXISTS pet_expeditions (
     ends_at REAL NOT NULL,
     PRIMARY KEY (guild_id, user_id, slot)
 );
+CREATE TABLE IF NOT EXISTS pet_sphere_points (
+    guild_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    sp INTEGER NOT NULL DEFAULT 0,
+    starter_claimed INTEGER NOT NULL DEFAULT 0,
+    updated_at REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (guild_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS pet_sphere_nodes (
+    guild_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    slot INTEGER NOT NULL,
+    node_id TEXT NOT NULL,
+    unlocked_at REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (guild_id, user_id, slot, node_id)
+);
 """
 
 
@@ -524,6 +540,151 @@ class PetEndgameStore:
             )
             self._conn.commit()
         return exp
+
+    # --- 専用スフィアポイント（SP）＆星界スフィア盤 ---
+    def get_sp(self, guild_id: int, user_id: int) -> int:
+        with self._lock:
+            r = self._conn.execute(
+                "SELECT sp FROM pet_sphere_points WHERE guild_id = ? AND user_id = ?",
+                (guild_id, user_id),
+            ).fetchone()
+        return int(r[0]) if r else 0
+
+    def ensure_starter_sp(self, guild_id: int, user_id: int, bonus: int = 12) -> tuple[int, bool]:
+        """初回スフィア盤オープン時にスターターSPを付与する。(現在SP, 初回付与されたか)"""
+        now = time.time()
+        with self._lock:
+            r = self._conn.execute(
+                "SELECT sp, starter_claimed FROM pet_sphere_points WHERE guild_id = ? AND user_id = ?",
+                (guild_id, user_id),
+            ).fetchone()
+            if r is None:
+                self._conn.execute(
+                    "INSERT INTO pet_sphere_points (guild_id, user_id, sp, starter_claimed, updated_at) VALUES (?, ?, ?, 1, ?)",
+                    (guild_id, user_id, bonus, now),
+                )
+                self._conn.commit()
+                return bonus, True
+            if int(r[1]) == 0:
+                new_sp = int(r[0]) + bonus
+                self._conn.execute(
+                    "UPDATE pet_sphere_points SET sp = ?, starter_claimed = 1, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                    (new_sp, now, guild_id, user_id),
+                )
+                self._conn.commit()
+                return new_sp, True
+            return int(r[0]), False
+
+    def add_sp(self, guild_id: int, user_id: int, delta: int) -> int:
+        if delta <= 0:
+            return self.get_sp(guild_id, user_id)
+        now = time.time()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO pet_sphere_points (guild_id, user_id, sp, starter_claimed, updated_at)
+                VALUES (?, ?, ?, 0, ?)
+                ON CONFLICT(guild_id, user_id) DO UPDATE SET
+                    sp = pet_sphere_points.sp + excluded.sp,
+                    updated_at = excluded.updated_at
+                """,
+                (guild_id, user_id, int(delta), now),
+            )
+            r = self._conn.execute(
+                "SELECT sp FROM pet_sphere_points WHERE guild_id = ? AND user_id = ?",
+                (guild_id, user_id),
+            ).fetchone()
+            self._conn.commit()
+        return int(r[0]) if r else int(delta)
+
+    def spend_sp(self, guild_id: int, user_id: int, cost: int) -> tuple[bool, int]:
+        if cost <= 0:
+            return True, self.get_sp(guild_id, user_id)
+        now = time.time()
+        with self._lock:
+            r = self._conn.execute(
+                "SELECT sp FROM pet_sphere_points WHERE guild_id = ? AND user_id = ?",
+                (guild_id, user_id),
+            ).fetchone()
+            cur = int(r[0]) if r else 0
+            if cur < cost:
+                return False, cur
+            rem = cur - cost
+            self._conn.execute(
+                "UPDATE pet_sphere_points SET sp = ?, updated_at = ? WHERE guild_id = ? AND user_id = ?",
+                (rem, now, guild_id, user_id),
+            )
+            self._conn.commit()
+        return True, rem
+
+    def get_unlocked_sphere_nodes(self, guild_id: int, user_id: int, slot: int) -> set[str]:
+        from utils.pet_sphere import normalize_unlocked
+
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT node_id FROM pet_sphere_nodes WHERE guild_id = ? AND user_id = ? AND slot = ?",
+                (guild_id, user_id, int(slot)),
+            ).fetchall()
+        return normalize_unlocked(str(r[0]) for r in rows)
+
+    def unlock_sphere_node(self, guild_id: int, user_id: int, slot: int, node_id: str) -> tuple[bool, str, int]:
+        """隣接条件・SP残高を検証しノードを解放する。(成功, メッセージ, 残SP)"""
+        from utils.pet_sphere import SPHERE_ADJ, SPHERE_NODES
+
+        node = SPHERE_NODES.get(node_id)
+        if node is None:
+            return False, "存在しないマスです。", self.get_sp(guild_id, user_id)
+        unlocked = self.get_unlocked_sphere_nodes(guild_id, user_id, slot)
+        if node_id in unlocked:
+            return False, "すでに解放済みのマスです。", self.get_sp(guild_id, user_id)
+        if not (SPHERE_ADJ.get(node_id, set()) & unlocked):
+            return False, "解放済みのマスに隣接していないため解放できません。", self.get_sp(guild_id, user_id)
+
+        ok, rem = self.spend_sp(guild_id, user_id, node.sp_cost)
+        if not ok:
+            return False, f"SPが足りません！（必要: {node.sp_cost} SP / 所持: {rem} SP）", rem
+
+        now = time.time()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT OR IGNORE INTO pet_sphere_nodes (guild_id, user_id, slot, node_id, unlocked_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (guild_id, user_id, int(slot), node_id, now),
+            )
+            self._conn.commit()
+        return True, f"**[{node.code}] {node.name}** を解放しました！（{node.desc}）", rem
+
+    def reset_sphere_nodes(self, guild_id: int, user_id: int, slot: int) -> tuple[int, int]:
+        """指定枠のスフィア盤を初期化し、使用したSPを全額返還する。(解除数, 返還SP)"""
+        from utils.pet_sphere import SPHERE_NODES
+
+        unlocked = self.get_unlocked_sphere_nodes(guild_id, user_id, slot)
+        to_reset = [nid for nid in unlocked if nid != "origin" and nid in SPHERE_NODES]
+        refund_sp = sum(SPHERE_NODES[nid].sp_cost for nid in to_reset)
+        if not to_reset:
+            return 0, 0
+        with self._lock:
+            self._conn.execute(
+                "DELETE FROM pet_sphere_nodes WHERE guild_id = ? AND user_id = ? AND slot = ?",
+                (guild_id, user_id, int(slot)),
+            )
+            self._conn.commit()
+        if refund_sp > 0:
+            self.add_sp(guild_id, user_id, refund_sp)
+        return len(to_reset), refund_sp
+
+
+def grant_sphere_points(guild_id: int, user_id: int, delta: int, db_path: Path = ENDGAME_DB) -> int:
+    """他Cog（PetCog等）から手軽に専用SPを付与するヘルパー。"""
+    if delta <= 0:
+        return 0
+    store = PetEndgameStore(db_path)
+    try:
+        return store.add_sp(guild_id, user_id, delta)
+    finally:
+        store.close()
 
 
 # ==============================================================================

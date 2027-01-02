@@ -61,9 +61,10 @@ def build_party_embed(
         total_cp += cp
         nat = get_nature(p.nature)
         mark = "⭐【育成中】" if p.slot == active_slot else ""
+        sp_badge = "💠制覇" if st.sphere_completed else f"💠{st.sphere_unlocked}/45"
         lines.append(
             f"`枠{p.slot}` {p.species_info['emoji']} **{p.display_name_with_shiny}**（{element_label(p.element)} / Lv.{p.level} / {jinfo['emoji']}{jinfo['name']}Lv.{jlv}）{mark}\n"
-            f"　📊 **CP {cp:,}** ｜ HP:{st.max_hp} 攻:{st.atk} 防:{st.defense} 速:{st.spd} ｜ {nat.name}・個体+{p.iv_bonus}%"
+            f"　📊 **CP {cp:,}** ｜ HP:{st.max_hp} 攻:{st.atk} 防:{st.defense} 速:{st.spd} ｜ {nat.name}・個体+{p.iv_bonus}%・{sp_badge}"
         )
 
     header = f"{notice}\n\n" if notice else ""

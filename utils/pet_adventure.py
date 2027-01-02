@@ -995,6 +995,8 @@ class CombatStats:
     stun_chance: float = 0.0
     status_resist: float = 0.0
     element: str = "fire"
+    sphere_unlocked: int = 1
+    sphere_completed: bool = False
 
 
 def compute_combat_stats(
@@ -1004,10 +1006,12 @@ def compute_combat_stats(
     job_key: str | None = None,
     job_level: int = 1,
     equipped_skills: dict[str, int] | list[str] | tuple[str, ...] | None = None,
+    sphere_nodes: list[str] | set[str] | tuple[str, ...] | None = None,
 ) -> CombatStats:
-    """ペットのレベル・進化段階・種族・ジョブ・愛着度・装備・装備スキル（Lv反映）から戦闘ステータスを算出する。"""
+    """ペットのレベル・進化段階・種族・ジョブ・愛着度・装備・装備スキル・スフィア盤から戦闘ステータスを算出する。"""
     from utils.pet_jobs import ALL_JOBS, get_job_info
     from utils.pet_skills import PET_SKILLS, is_skill_usable_for_job, skill_level_mult
+    from utils.pet_sphere import lookup_pet_sphere_nodes, summarize_sphere_bonuses
     from utils.pet_traits import get_nature
 
     spec = SPECIES_COMBAT.get(pet.species, SPECIES_COMBAT["dog"])
@@ -1098,12 +1102,25 @@ def compute_combat_stats(
         defense = int(round(defense * def_s))
         spd = int(round(spd * spd_s))
 
+    # 星界スフィア盤ボーナス反映
+    s_nodes = sphere_nodes if sphere_nodes is not None else lookup_pet_sphere_nodes(pet.guild_id, pet.user_id, pet.slot)
+    sb = summarize_sphere_bonuses(s_nodes)
+    max_hp = int(round((max_hp + sb.hp) * (1.0 + sb.all_pct + sb.hp_pct)))
+    atk = int(round((atk + sb.atk) * (1.0 + sb.all_pct + sb.atk_pct)))
+    defense = int(round((defense + sb.defense) * (1.0 + sb.all_pct + sb.def_pct)))
+    spd = int(round((spd + sb.spd) * (1.0 + sb.all_pct + sb.spd_pct)))
+    crit_rate += sb.crit
+    lifesteal_rate += sb.lifesteal
+    barrier_ratio += sb.barrier
+    regen_ratio += sb.regen
+    status_resist += sb.status_resist
+
     return CombatStats(
         max_hp=max(50, max_hp),
         atk=max(10, atk),
         defense=max(5, defense),
         spd=max(8, spd),
-        crit_rate=min(0.50, crit_rate),
+        crit_rate=min(0.55, crit_rate),
         skill_name=skill_name,
         skill_emoji=skill_emoji,
         stage_name=growth_stage(lv, pet.species),
@@ -1111,15 +1128,17 @@ def compute_combat_stats(
         support_skill_name=str(jinfo["support_skill"]) if jinfo else str(spec.get("support_skill", "聖光の癒やし・ルミエール")),
         job_name=str(jinfo["name"]) if jinfo else str(spec.get("job_name", "勇者")),
         equipped_skill_labels=" / ".join(eq_skill_names) if eq_skill_names else "なし",
-        lifesteal_rate=min(0.30, lifesteal_rate),
-        barrier_ratio=min(0.35, barrier_ratio),
-        regen_ratio=min(0.14, regen_ratio),
+        lifesteal_rate=min(0.35, lifesteal_rate),
+        barrier_ratio=min(0.40, barrier_ratio),
+        regen_ratio=min(0.18, regen_ratio),
         reflect_rate=min(0.30, reflect_rate),
         poison_chance=min(0.60, poison_chance),
         burn_chance=min(0.60, burn_chance),
         stun_chance=min(0.30, stun_chance),
-        status_resist=min(0.75, status_resist),
+        status_resist=min(0.80, status_resist),
         element=pet.element,
+        sphere_unlocked=sb.unlocked_count,
+        sphere_completed=sb.completed,
     )
 
 

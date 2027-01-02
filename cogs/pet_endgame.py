@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import io
 import logging
 import random
 import time
@@ -94,10 +96,12 @@ class TowerRunView(discord.ui.View):
         self.stop()
         best, is_rec = self.cog.endgame.record_tower(self.run.guild_id, self.run.user_id, self.run.cleared_floors)
         coins, food, xp = self.run.calc_rewards()
+        sp_gain = max(2, self.run.cleared_floors * 2)
         self.cog.rooms.add_coins(self.run.guild_id, self.run.user_id, coins)
+        self.cog.endgame.add_sp(self.run.guild_id, self.run.user_id, sp_gain)
         self.cog.pets.apply_adventure_result(self.run.guild_id, self.run.user_id, xp_gain=xp, food_gain=food)
         rec_tag = " 🎉**自己ベスト更新！**" if is_rec else ""
-        reward = f"🪙 コイン **+{coins:,}** ／ 🍖 エサ **+{food}** ／ ⭐ 成長 **+{xp}**{rec_tag}"
+        reward = f"🪙 コイン **+{coins:,}** ／ 🍖 エサ **+{food}** ／ ⭐ 成長 **+{xp}** ／ 💠 **+{sp_gain} SP**{rec_tag}"
         await interaction.response.edit_message(
             embed=_tower_embed(self.run, best_floor=best, reward_text=reward),
             view=None,
@@ -1055,7 +1059,9 @@ class PetExpeditionView(discord.ui.View):
         total_coins = 0
         total_food = 0
         total_xp = 0
+        total_sp = 0
         got_items: list[str] = []
+        sp_by_course = {"short": 4, "medium": 10, "long": 20}
         for e in done:
             claimed = self.cog.endgame.claim_expedition(self.guild_id, self.user.id, e.slot)
             if claimed is None:
@@ -1064,6 +1070,7 @@ class PetExpeditionView(discord.ui.View):
             total_coins += int(r["coins"])
             total_food += int(r["food"])
             total_xp += int(r["xp"])
+            total_sp += sp_by_course.get(claimed.course_key, 4)
             for mk in r["materials"]:
                 self.cog.pets.add_item(self.guild_id, self.user.id, mk, 1)
                 it = ITEMS.get(mk)
@@ -1076,6 +1083,7 @@ class PetExpeditionView(discord.ui.View):
                     got_items.append(f"{it['emoji']}{it['name']}")
 
         self.cog.rooms.add_coins(self.guild_id, self.user.id, total_coins)
+        self.cog.endgame.add_sp(self.guild_id, self.user.id, total_sp)
         self.cog.pets.apply_adventure_result(self.guild_id, self.user.id, xp_gain=total_xp, food_gain=total_food)
         item_txt = "・".join(got_items) if got_items else "なし"
         self._build()
@@ -1086,11 +1094,266 @@ class PetExpeditionView(discord.ui.View):
                 self.user,
                 notice=(
                     f"🎁 **{len(done)}件の遠征報酬** を受け取りました！\n"
-                    f"🪙 コイン **+{total_coins:,}** ／ 🍖 エサ **+{total_food}** ／ ⭐ 成長 **+{total_xp}**\n"
+                    f"🪙 コイン **+{total_coins:,}** ／ 🍖 エサ **+{total_food}** ／ ⭐ 成長 **+{total_xp}** ／ 💠 **+{total_sp} SP**\n"
                     f"📦 獲得アイテム: {item_txt}"
                 ),
             ),
             view=self,
+        )
+
+
+# ==============================================================================
+# 8. 星界スフィア盤（全45マス・専用SP制） (/pet_sphere)
+# ==============================================================================
+SPHERE_CONVERT_COINS = 500
+SPHERE_CONVERT_SP = 10
+SPHERE_RESET_COINS = 300
+
+
+def _sphere_embed_and_file(
+    cog: PetEndgameCog,
+    guild_id: int,
+    user: discord.abc.User,
+    slot: int,
+    *,
+    notice: str | None = None,
+) -> tuple[discord.Embed, discord.File | None]:
+    from utils.pet_sphere import (
+        ROUTE_META,
+        TOTAL_SPHERE_NODES,
+        get_unlockable_nodes,
+        render_sphere_board_png,
+        summarize_sphere_bonuses,
+    )
+
+    pet = cog.pets.get_pet_slot(guild_id, user.id, slot) or cog.pets.get(guild_id, user.id)
+    if pet is None:
+        return discord.Embed(title="🌟 星界スフィア盤", description="ペットがいません。", color=0xE74C3C), None
+
+    sp_bal = cog.endgame.get_sp(guild_id, user.id)
+    coins = cog.rooms.ensure_room(guild_id, user.id, f"{user.display_name}の部屋").coins
+    unlocked = cog.endgame.get_unlocked_sphere_nodes(guild_id, user.id, pet.slot)
+    sb = summarize_sphere_bonuses(unlocked)
+
+    equip = cog.pets.get_equipped(guild_id, user.id)
+    eq_skills = cog.pets.get_equipped_skill_levels(guild_id, user.id)
+    jkey, jxp = cog.pets.get_job(guild_id, user.id, species=pet.species)
+    jlv = job_level_progress(jxp)[0]
+    st = compute_combat_stats(
+        pet, equip, job_key=jkey, job_level=jlv, equipped_skills=eq_skills, sphere_nodes=unlocked
+    )
+    cp = combat_power(st)
+
+    png = render_sphere_board_png(pet.display_name_with_shiny, unlocked, sp_balance=sp_bal, cp=cp)
+    fname = f"sphere_s{pet.slot}_n{sb.unlocked_count}_{int(time.time() * 10) % 10000}.png"
+    file = discord.File(io.BytesIO(png), filename=fname)
+
+    # 効果サマリー
+    bonus_parts: list[str] = []
+    if sb.hp:
+        bonus_parts.append(f"HP+{sb.hp}")
+    if sb.atk:
+        bonus_parts.append(f"攻+{sb.atk}")
+    if sb.defense:
+        bonus_parts.append(f"防+{sb.defense}")
+    if sb.spd:
+        bonus_parts.append(f"速+{sb.spd}")
+    if sb.crit > 0:
+        bonus_parts.append(f"会心+{int(round(sb.crit * 100))}%")
+    pct_parts: list[str] = []
+    if sb.all_pct > 0:
+        pct_parts.append(f"全能力+{int(round(sb.all_pct * 100))}%")
+    if sb.hp_pct > 0:
+        pct_parts.append(f"HP+{int(round(sb.hp_pct * 100))}%")
+    if sb.atk_pct > 0:
+        pct_parts.append(f"攻+{int(round(sb.atk_pct * 100))}%")
+    if sb.def_pct > 0:
+        pct_parts.append(f"防+{int(round(sb.def_pct * 100))}%")
+    if sb.spd_pct > 0:
+        pct_parts.append(f"速+{int(round(sb.spd_pct * 100))}%")
+    sp_fx: list[str] = []
+    if sb.barrier > 0:
+        sp_fx.append(f"開幕バリア+{int(round(sb.barrier * 100))}%")
+    if sb.lifesteal > 0:
+        sp_fx.append(f"吸血+{int(round(sb.lifesteal * 100))}%")
+    if sb.regen > 0:
+        sp_fx.append(f"再生+{int(round(sb.regen * 100))}%")
+    if sb.status_resist > 0:
+        sp_fx.append(f"異常耐性+{int(round(sb.status_resist * 100))}%")
+
+    hdr = f"{notice}\n\n" if notice else ""
+    comp_txt = " 👑**全45マス制覇（全能力+10%発動中）！**" if sb.completed else ""
+    embed = discord.Embed(
+        title=f"🌟 星界スフィア盤 — 枠{pet.slot}: {pet.display_name_with_shiny}",
+        description=(
+            f"{hdr}進捗: `{hp_bar(sb.unlocked_count, TOTAL_SPHERE_NODES, 12)}` **{sb.unlocked_count} / {TOTAL_SPHERE_NODES}マス**{comp_txt}\n"
+            f"💠 所持SP: **{sp_bal:,} SP** ｜ 🪙 所持コイン: **{coins:,}** ｜ 📊 総合CP: **{cp:,}**"
+        ),
+        color=0xFFD700 if sb.completed else 0x5865F2,
+    )
+    embed.add_field(
+        name="✨ 現在のスフィア盤ボーナス合計",
+        value=(
+            f"基礎加算: {' / '.join(bonus_parts) if bonus_parts else 'なし'}\n"
+            f"倍率強化: {' / '.join(pct_parts) if pct_parts else 'なし'}"
+            + (f"\n特殊効果: {' / '.join(sp_fx)}" if sp_fx else "")
+        ),
+        inline=False,
+    )
+    cands = get_unlockable_nodes(unlocked)
+    if cands:
+        preview = []
+        for n in cands[:6]:
+            rm = ROUTE_META[n.route]
+            c_txt = f"＋🪙{n.coin_cost:,}" if n.coin_cost > 0 else ""
+            preview.append(f"{rm['emoji']} `[{n.code}]` **{n.name}**（💠{n.sp_cost} SP{c_txt}）— {n.desc}")
+        if len(cands) > 6:
+            preview.append(f"…ほか {len(cands) - 6}マス（下のプルダウンから全候補を選択可能）")
+        embed.add_field(name="🔓 次に解放できる隣接マス", value="\n".join(preview)[:1024], inline=False)
+    embed.set_image(url=f"attachment://{fname}")
+    embed.set_footer(text="SPはお世話(+1)・ダンジョン(+6)・PvP(+2〜5)・レイド(+2〜10)・タワー・遠征・コイン変換で貯まります")
+    return embed, file
+
+
+class PetSphereView(discord.ui.View):
+    def __init__(self, cog: PetEndgameCog, guild_id: int, user: discord.abc.User, slot: int) -> None:
+        super().__init__(timeout=300)
+        self.cog = cog
+        self.guild_id = guild_id
+        self.user = user
+        self.slot = slot
+        self._build()
+
+    def _build(self) -> None:
+        from utils.pet_sphere import ROUTE_META, get_unlockable_nodes
+
+        self.clear_items()
+        party = self.cog.pets.get_party(self.guild_id, self.user.id)
+        if party:
+            p_opts = [
+                discord.SelectOption(
+                    label=f"枠{p.slot}: {p.display_name_with_shiny}（Lv.{p.level}）"[:100],
+                    value=str(p.slot),
+                    emoji=p.species_info["emoji"],
+                    default=(p.slot == self.slot),
+                )
+                for p in party[:MAX_PARTY_SIZE]
+            ]
+            p_sel = discord.ui.Select(placeholder="🐾 スフィア盤を開くペットを選択", options=p_opts, row=0)
+            p_sel.callback = self._on_pet
+            self.add_item(p_sel)
+
+        unlocked = self.cog.endgame.get_unlocked_sphere_nodes(self.guild_id, self.user.id, self.slot)
+        cands = get_unlockable_nodes(unlocked)
+        if cands:
+            n_opts = []
+            for n in cands[:25]:
+                rm = ROUTE_META[n.route]
+                c_txt = f" + 🪙{n.coin_cost}" if n.coin_cost > 0 else ""
+                n_opts.append(
+                    discord.SelectOption(
+                        label=f"[{n.code}] {n.name}（{n.sp_cost} SP{c_txt}）"[:100],
+                        value=n.id,
+                        emoji=rm["emoji"],
+                        description=n.desc[:100],
+                    )
+                )
+            n_sel = discord.ui.Select(placeholder="🔓 解放する隣接マスを選択（最大25候補）", options=n_opts, row=1)
+            n_sel.callback = self._on_unlock
+            self.add_item(n_sel)
+
+        btn_conv = discord.ui.Button(
+            label=f"SP購入 +{SPHERE_CONVERT_SP} SP（🪙{SPHERE_CONVERT_COINS:,}）",
+            emoji="💠",
+            style=discord.ButtonStyle.primary,
+            row=2,
+        )
+        btn_conv.callback = self._on_convert
+        self.add_item(btn_conv)
+
+        can_reset = len(unlocked) > 1
+        btn_reset = discord.ui.Button(
+            label=f"盤面リセット・SP全額返還（🪙{SPHERE_RESET_COINS}）",
+            emoji="🔄",
+            style=discord.ButtonStyle.secondary,
+            disabled=not can_reset,
+            row=2,
+        )
+        btn_reset.callback = self._on_reset
+        self.add_item(btn_reset)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user.id:
+            await interaction.response.send_message("本人のみ操作できます。", ephemeral=True)
+            return False
+        return True
+
+    async def _render_edit(self, interaction: discord.Interaction, notice: str | None = None) -> None:
+        await interaction.response.defer()
+        self._build()
+        embed, file = await asyncio.to_thread(
+            _sphere_embed_and_file, self.cog, self.guild_id, self.user, self.slot, notice=notice
+        )
+        if file is not None:
+            await interaction.edit_original_response(embed=embed, attachments=[file], view=self)
+        else:
+            await interaction.edit_original_response(embed=embed, attachments=[], view=self)
+
+    async def _on_pet(self, interaction: discord.Interaction) -> None:
+        self.slot = int(interaction.data["values"][0])  # type: ignore[index]
+        await self._render_edit(interaction)
+
+    async def _on_unlock(self, interaction: discord.Interaction) -> None:
+        from utils.pet_sphere import SPHERE_NODES
+
+        nid = str(interaction.data["values"][0])  # type: ignore[index]
+        node = SPHERE_NODES.get(nid)
+        if node is None:
+            await interaction.response.send_message("マスが見つかりませんでした。", ephemeral=True)
+            return
+        # コインが必要な上位マス・ロックマスの残高事前確認
+        if node.coin_cost > 0:
+            cur_coins = self.cog.rooms.ensure_room(self.guild_id, self.user.id, f"{self.user.display_name}の部屋").coins
+            if cur_coins < node.coin_cost:
+                await interaction.response.send_message(
+                    f"🪙 コインが足りません！（必要: **{node.coin_cost:,}** / 所持: **{cur_coins:,}**）",
+                    ephemeral=True,
+                )
+                return
+        ok, msg, _rem_sp = self.cog.endgame.unlock_sphere_node(self.guild_id, self.user.id, self.slot, nid)
+        if not ok:
+            await interaction.response.send_message(f"⚠️ {msg}", ephemeral=True)
+            return
+        if node.coin_cost > 0:
+            self.cog.rooms.deduct_coins(self.guild_id, self.user.id, node.coin_cost)
+        await self._render_edit(interaction, notice=f"🌟 {msg}")
+
+    async def _on_convert(self, interaction: discord.Interaction) -> None:
+        ok, rem = self.cog.rooms.deduct_coins(self.guild_id, self.user.id, SPHERE_CONVERT_COINS)
+        if not ok:
+            await interaction.response.send_message(
+                f"🪙 コインが足りません！（必要: **{SPHERE_CONVERT_COINS:,}** / 所持: **{rem:,}**）",
+                ephemeral=True,
+            )
+            return
+        new_sp = self.cog.endgame.add_sp(self.guild_id, self.user.id, SPHERE_CONVERT_SP)
+        await self._render_edit(
+            interaction,
+            notice=f"💠 🪙{SPHERE_CONVERT_COINS:,} を変換して **+{SPHERE_CONVERT_SP} SP** を獲得しました！（所持: **{new_sp:,} SP** / 残コイン 🪙{rem:,}）",
+        )
+
+    async def _on_reset(self, interaction: discord.Interaction) -> None:
+        ok, rem = self.cog.rooms.deduct_coins(self.guild_id, self.user.id, SPHERE_RESET_COINS)
+        if not ok:
+            await interaction.response.send_message(
+                f"🪙 リセットには **{SPHERE_RESET_COINS:,} コイン** 必要です（所持: **{rem:,}**）。",
+                ephemeral=True,
+            )
+            return
+        cnt, refund = self.cog.endgame.reset_sphere_nodes(self.guild_id, self.user.id, self.slot)
+        await self._render_edit(
+            interaction,
+            notice=f"🔄 盤面をリセットしました（{cnt}マス解除・💠 **+{refund:,} SP** を全額返還しました！）",
         )
 
 
@@ -1318,6 +1581,27 @@ class PetEndgameCog(commands.Cog):
             view=PetExpeditionView(self, interaction.guild.id, interaction.user),
             ephemeral=True,
         )
+
+    # --- /pet_sphere ---
+    @app_commands.command(name="pet_sphere", description="全45マスの星界スフィア盤を開き、専用SPでペットを自由に育成・強化します")
+    @app_commands.guild_only()
+    async def pet_sphere(self, interaction: discord.Interaction) -> None:
+        assert interaction.guild is not None
+        active = self.pets.get(interaction.guild.id, interaction.user.id)
+        if active is None:
+            await interaction.response.send_message("先に `/pet adopt` でペットを迎えてください。", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True)
+        sp_bal, first_bonus = self.endgame.ensure_starter_sp(interaction.guild.id, interaction.user.id, bonus=12)
+        notice = f"🎁 **初回オープン特典！** 専用スフィアポイント **+12 SP** を受け取りました（所持: **{sp_bal:,} SP**）！" if first_bonus else None
+        embed, file = await asyncio.to_thread(
+            _sphere_embed_and_file, self, interaction.guild.id, interaction.user, active.slot, notice=notice
+        )
+        view = PetSphereView(self, interaction.guild.id, interaction.user, active.slot)
+        if file is not None:
+            await interaction.followup.send(embed=embed, file=file, view=view, ephemeral=True)
+        else:
+            await interaction.followup.send(embed=embed, view=view, ephemeral=True)
 
 
 async def setup(bot: commands.Bot) -> None:
