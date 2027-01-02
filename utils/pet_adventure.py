@@ -558,6 +558,26 @@ ITEMS: dict[str, dict] = {
         "crit": 0.10,
         "desc": "激強レイド討伐証：HP+165 / 攻撃+46 / 防御+34 / 素早さ+26 / 会心+10%",
     },
+    "ultima_orb": {
+        "name": "創世神のアルテマオーブ",
+        "emoji": "👑",
+        "kind": "equip",
+        "hp": 180,
+        "atk": 52,
+        "defense": 38,
+        "spd": 30,
+        "crit": 0.11,
+        "desc": "HP300万ワールドボス討伐証：HP+180 / 攻撃+52 / 防御+38 / 素早さ+30 / 会心+11%",
+    },
+    # 追加8ダンジョン素材
+    "amber_stone": {"name": "琥珀の炎晶", "emoji": "🪨", "kind": "material", "desc": "琥珀の渓谷で採掘される熱い宝石"},
+    "coral_gem": {"name": "深海珊瑚の宝珠", "emoji": "🪸", "kind": "material", "desc": "珊瑚の深海溝で輝く碧い宝珠"},
+    "world_leaf": {"name": "古樹の翠葉", "emoji": "🍃", "kind": "material", "desc": "翠緑の古樹聖域に宿る生命の葉"},
+    "storm_core": {"name": "雷嵐の核", "emoji": "🌩️", "kind": "material", "desc": "暴風の雷尖塔に封じられた稲妻の核"},
+    "crimson_chalice": {"name": "紅月の聖杯", "emoji": "🩸", "kind": "material", "desc": "紅月の古城砦に眠る妖しい聖杯"},
+    "star_ingot": {"name": "星火の神鉄", "emoji": "☄️", "kind": "material", "desc": "星火の鍛冶神殿で鍛えられた神鋼"},
+    "zero_fragment": {"name": "零次元の断片", "emoji": "🌀", "kind": "material", "desc": "零次元の狭間に漂う時空の欠片"},
+    "genesis_prism": {"name": "創世のプリズム", "emoji": "💎", "kind": "material", "desc": "創世神の玉座に輝く七色の結晶"},
     "halloween_cape": {
         "name": "仮装の魔法マント",
         "emoji": "🎃",
@@ -845,6 +865,119 @@ DUNGEONS: dict[str, dict] = {
         "equip": "astral_crown",
         "equip_chance": 0.35,
     },
+    # 追加8ダンジョン（全24種）
+    "amber_canyon": {
+        "name": "🏜️ 琥珀の渓谷",
+        "rec_level": 22,
+        "waves": [
+            ("琥珀の岩トカゲ", "🦎", 240, 44, 24),
+            ("炎塵のワイバーン", "🐉", 280, 50, 26),
+        ],
+        "boss": ("渓谷の覇王・アンバーレックス", "🦖", 760, 82, 42),
+        "reward_food": 5,
+        "reward_xp": 6,
+        "material": "amber_stone",
+        "equip": "flame_claw",
+        "equip_chance": 0.22,
+    },
+    "coral_abyss": {
+        "name": "🪸 珊瑚の深海溝",
+        "rec_level": 32,
+        "waves": [
+            ("深海の蒼クラゲ", "🪼", 350, 60, 34),
+            ("珊瑚鎧の海竜", "🐉", 400, 68, 38),
+        ],
+        "boss": ("海溝の女王・コーラルセイレーン", "🧜", 1080, 112, 58),
+        "reward_food": 6,
+        "reward_xp": 8,
+        "material": "coral_gem",
+        "equip": "ocean_trident",
+        "equip_chance": 0.24,
+    },
+    "emerald_sanctum": {
+        "name": "🌳 翠緑の古樹聖域",
+        "rec_level": 48,
+        "waves": [
+            ("聖域の古樹兵", "🪵", 560, 92, 52),
+            ("翠翼の精霊獣", "🦌", 640, 102, 56),
+        ],
+        "boss": ("大樹神・エメラルドトレント", "🌳", 1680, 160, 84),
+        "reward_food": 7,
+        "reward_xp": 11,
+        "material": "world_leaf",
+        "equip": "sakura_blade",
+        "equip_chance": 0.26,
+    },
+    "storm_spire": {
+        "name": "🌩️ 暴風の雷尖塔",
+        "rec_level": 58,
+        "waves": [
+            ("雷雲のグリフォン", "🦅", 700, 114, 60),
+            ("蒼雷の魔導鎧", "⚡", 790, 126, 66),
+        ],
+        "boss": ("嵐帝・テンペストヴァルキリー", "🌩️", 2150, 198, 98),
+        "reward_food": 8,
+        "reward_xp": 13,
+        "material": "storm_core",
+        "equip": "thunder_blade",
+        "equip_chance": 0.28,
+    },
+    "blood_citadel": {
+        "name": "🩸 紅月の古城砦",
+        "rec_level": 68,
+        "waves": [
+            ("紅月の血騎士", "🦇", 860, 138, 70),
+            ("真紅の魔公爵", "🧛", 960, 150, 76),
+        ],
+        "boss": ("紅月皇帝・ブラッドノスフェラトゥ", "🩸", 2650, 238, 118),
+        "reward_food": 9,
+        "reward_xp": 15,
+        "material": "crimson_chalice",
+        "equip": "chronos_cloak",
+        "equip_chance": 0.30,
+    },
+    "starlight_forge": {
+        "name": "☄️ 星火の鍛冶神殿",
+        "rec_level": 78,
+        "waves": [
+            ("星鉄の自動人形", "🤖", 1020, 160, 84),
+            ("紅蓮炉の炎神官", "🔥", 1140, 174, 90),
+        ],
+        "boss": ("鍛冶神・ヘファイストスΩ", "☄️", 3100, 275, 136),
+        "reward_food": 9,
+        "reward_xp": 17,
+        "material": "star_ingot",
+        "equip": "dragon_fang_blade",
+        "equip_chance": 0.32,
+    },
+    "zero_dimension": {
+        "name": "🌀 零次元の狭間",
+        "rec_level": 92,
+        "waves": [
+            ("虚空の監視者", "👁️", 1220, 186, 94),
+            ("次元喰らいの黒竜", "🐉", 1380, 206, 104),
+        ],
+        "boss": ("零次元の支配者・ゼロアビス", "🌀", 3650, 320, 158),
+        "reward_food": 10,
+        "reward_xp": 19,
+        "material": "zero_fragment",
+        "equip": "nightmare_crest",
+        "equip_chance": 0.34,
+    },
+    "genesis_throne": {
+        "name": "👑 創世神の玉座",
+        "rec_level": 100,
+        "waves": [
+            ("創世の熾天使", "👼", 1420, 212, 106),
+            ("星界守護の双龍", "🐉", 1600, 232, 118),
+        ],
+        "boss": ("創世神・アルテマエデン", "👑", 4400, 365, 182),
+        "reward_food": 12,
+        "reward_xp": 24,
+        "material": "genesis_prism",
+        "equip": "ultima_orb",
+        "equip_chance": 0.38,
+    },
 }
 
 RAID_TIERS: dict[str, dict] = {
@@ -1044,6 +1177,124 @@ RAID_TIERS: dict[str, dict] = {
         "mvp_xp": 15,
         "drop_item": "astral_crown",
         "color": 0x17202A,
+    },
+    # 追加レイドボス9種（全24種・最大HP300万ワールドボス！）
+    "inferno_titan": {
+        "name": "🔥 煉獄の炎巨人・スルト",
+        "subtitle": "【上級・炎帝級】推奨 Lv.55〜（🔥 紅蓮の爪ドロップ！）",
+        "max_hp": 32000,
+        "defense": 105,
+        "duration_sec": 480,
+        "reward_food": 12,
+        "reward_xp": 20,
+        "mvp_food": 5,
+        "mvp_xp": 8,
+        "drop_item": "flame_claw",
+        "color": 0xE74C3C,
+    },
+    "glacier_dragon": {
+        "name": "❄️ 永久凍土の氷龍・ファフニール",
+        "subtitle": "【超級・氷帝級】推奨 Lv.70〜（🫧 蒼海の三叉槍ドロップ！）",
+        "max_hp": 42000,
+        "defense": 120,
+        "duration_sec": 540,
+        "reward_food": 13,
+        "reward_xp": 23,
+        "mvp_food": 5,
+        "mvp_xp": 9,
+        "drop_item": "ocean_trident",
+        "color": 0x3498DB,
+    },
+    "eclipse_valkyrie": {
+        "name": "🌙 黒蝕の戦乙女・エクリプス",
+        "subtitle": "【極級・星蝕級】推奨 Lv.92〜（🌙 時空の外套ドロップ！）",
+        "max_hp": 110000,
+        "defense": 175,
+        "duration_sec": 780,
+        "reward_food": 18,
+        "reward_xp": 34,
+        "mvp_food": 8,
+        "mvp_xp": 13,
+        "drop_item": "chronos_cloak",
+        "color": 0x6C3483,
+    },
+    "chronos_emperor": {
+        "name": "⏳ 時空皇帝・クロノスΩ",
+        "subtitle": "【神域・時空級】HP22万・合体技＆連携必須！（📖 創世神域の秘伝書ドロップ！）",
+        "max_hp": 220000,
+        "defense": 195,
+        "duration_sec": 900,
+        "reward_food": 20,
+        "reward_xp": 42,
+        "mvp_food": 10,
+        "mvp_xp": 16,
+        "drop_item": "book_genesis",
+        "color": 0x7D3C98,
+    },
+    "abyss_leviathan": {
+        "name": "🌊 星海災厄・アビスリヴァイア",
+        "subtitle": "【神域・災厄級】HP40万・オーバードライブ発動！（😈 悪夢の覇王紋章ドロップ！）",
+        "max_hp": 400000,
+        "defense": 205,
+        "duration_sec": 1080,
+        "reward_food": 20,
+        "reward_xp": 48,
+        "mvp_food": 10,
+        "mvp_xp": 18,
+        "drop_item": "nightmare_crest",
+        "color": 0x1B4F72,
+    },
+    "radiant_seraph": {
+        "name": "✨ 天界熾天使・メタトロン",
+        "subtitle": "【天界・審判級】HP65万・サーバー総力戦！（🌌 星海神の冠ドロップ！）",
+        "max_hp": 650000,
+        "defense": 215,
+        "duration_sec": 1200,
+        "reward_food": 20,
+        "reward_xp": 55,
+        "mvp_food": 12,
+        "mvp_xp": 20,
+        "drop_item": "astral_crown",
+        "color": 0xF1C40F,
+    },
+    "chaos_bahamut": {
+        "name": "🐉 混沌覇竜・カオスバハムート",
+        "subtitle": "【超絶・100万HP級】連携チェイン＆合体技で撃破せよ！（👑 創世神のアルテマオーブ！）",
+        "max_hp": 1000000,
+        "defense": 225,
+        "duration_sec": 1350,
+        "reward_food": 20,
+        "reward_xp": 65,
+        "mvp_food": 12,
+        "mvp_xp": 24,
+        "drop_item": "ultima_orb",
+        "color": 0x922B21,
+    },
+    "eternity_void": {
+        "name": "🌌 永劫虚無・エターニティゼロ",
+        "subtitle": "【超絶・180万HP級】星界最深部の絶対虚無！（👑 創世神のアルテマオーブ！）",
+        "max_hp": 1800000,
+        "defense": 235,
+        "duration_sec": 1500,
+        "reward_food": 20,
+        "reward_xp": 80,
+        "mvp_food": 15,
+        "mvp_xp": 28,
+        "drop_item": "ultima_orb",
+        "color": 0x212F3D,
+    },
+    "genesis_god": {
+        "name": "👑 創世破壊神・アルテマゼウス",
+        "subtitle": "【究極ワールドボス・HP300万！】制限30分・全員の連携＆合体技で奇跡を起こせ！",
+        "max_hp": 3000000,
+        "defense": 250,
+        "duration_sec": 1800,
+        "reward_food": 20,
+        "reward_xp": 120,
+        "mvp_food": 20,
+        "mvp_xp": 40,
+        "drop_item": "ultima_orb",
+        "color": 0xFFD700,
     },
 }
 
@@ -1252,6 +1503,15 @@ DUNGEON_PET_DROPS: dict[str, tuple[str, float]] = {
     "crystal_mine": ("crystal_mewra", 0.06),
     "arcadia": ("crystal_mewra", 0.08),
     "astral_sea": ("crystal_mewra", 0.08),
+    # 追加8ダンジョン
+    "amber_canyon": ("crystal_ignis", 0.04),
+    "coral_abyss": ("crystal_luminas", 0.05),
+    "emerald_sanctum": ("crystal_sylphy", 0.06),
+    "storm_spire": ("crystal_mewra", 0.06),
+    "blood_citadel": ("crystal_seraphia", 0.07),
+    "starlight_forge": ("crystal_ignis", 0.07),
+    "zero_dimension": ("crystal_seraphia", 0.08),
+    "genesis_throne": ("crystal_mewra", 0.10),
 }
 
 # レイドボス限定 幻のりすモン召喚晶ドロップテーブル: (crystal_item_key, base_rate)
@@ -1273,6 +1533,16 @@ RAID_PET_DROPS: dict[str, tuple[str, float]] = {
     "nightmare": ("crystal_seraphia", 0.14),
     "catastrophe": ("crystal_ignis", 0.16),
     "apocalypse": ("crystal_mewra", 0.18),
+    # 追加9レイドボス
+    "inferno_titan": ("crystal_ignis", 0.10),
+    "glacier_dragon": ("crystal_luminas", 0.11),
+    "eclipse_valkyrie": ("crystal_seraphia", 0.15),
+    "chronos_emperor": ("crystal_seraphia", 0.17),
+    "abyss_leviathan": ("crystal_luminas", 0.19),
+    "radiant_seraph": ("crystal_mewra", 0.20),
+    "chaos_bahamut": ("crystal_ignis", 0.22),
+    "eternity_void": ("crystal_seraphia", 0.24),
+    "genesis_god": ("crystal_mewra", 0.25),
 }
 
 
@@ -1585,11 +1855,37 @@ def simulate_team_pvp_battle(
                 atk_u.stun = False
                 logs.append(f"T{turn}: ⚡ **{atk_u.pet.name}** はスタンして動けない！")
                 continue
-            use_skill = (turn % 3 == 0) or (random.random() < 0.22)
-            el_m = element_multiplier(atk_u.stats.element, def_u.stats.element)
-            mult = (1.55 if use_skill else 1.0) * el_m
-            eff_atk = int(round(atk_u.stats.atk * (0.82 if atk_u.burn > 0 else 1.0)))
-            dmg, is_crit = _calc_damage(eff_atk, def_u.stats.defense, atk_u.stats.crit_rate, multiplier=mult)
+            # 味方が2匹生存中なら一定確率で「🌟合体技（ユニゾン奥義）」発動！
+            ally_active = _active_units(qa, idx_a) if side == "A" else _active_units(qb, idx_b)
+            partners = [u for _, u in ally_active if u is not atk_u and u.hp > 0]
+            do_unison = bool(partners) and ((turn % 3 == 0 and random.random() < 0.55) or random.random() < 0.22)
+            unison_art = None
+            use_skill = False
+            partner_u = partners[0] if partners else None
+
+            if do_unison and partner_u is not None:
+                from utils.pet_combos import resolve_unison_art
+
+                unison_art = resolve_unison_art(
+                    atk_u.stats.element,
+                    partner_u.stats.element,
+                    mythical_a=atk_u.pet.is_mythical,
+                    mythical_b=partner_u.pet.is_mythical,
+                )
+                el_m = max(
+                    element_multiplier(atk_u.stats.element, def_u.stats.element),
+                    element_multiplier(partner_u.stats.element, def_u.stats.element),
+                )
+                combined_atk = int(round((atk_u.stats.atk + partner_u.stats.atk * 0.55) * (0.82 if atk_u.burn > 0 else 1.0)))
+                def_eff = int(round(def_u.stats.defense * (0.65 if unison_art.bonus_effect == "pierce" else 1.0)))
+                crit_r = min(0.85, atk_u.stats.crit_rate + (0.25 if unison_art.bonus_effect == "crit" else 0.08))
+                dmg, is_crit = _calc_damage(combined_atk, def_eff, crit_r, multiplier=unison_art.mult * 0.72 * el_m)
+            else:
+                use_skill = (turn % 3 == 0) or (random.random() < 0.22)
+                el_m = element_multiplier(atk_u.stats.element, def_u.stats.element)
+                mult = (1.55 if use_skill else 1.0) * el_m
+                eff_atk = int(round(atk_u.stats.atk * (0.82 if atk_u.burn > 0 else 1.0)))
+                dmg, is_crit = _calc_damage(eff_atk, def_u.stats.defense, atk_u.stats.crit_rate, multiplier=mult)
 
             notes: list[str] = []
             el_tag = element_effectiveness_tag(el_m)
@@ -1602,6 +1898,26 @@ def simulate_team_pvp_battle(
                 hp_dmg -= ab
                 notes.append(f"🔰障壁-{ab}")
             def_u.hp = max(0, def_u.hp - hp_dmg)
+            if unison_art is not None and partner_u is not None:
+                if unison_art.bonus_effect in ("heal", "genesis"):
+                    for _, au in ally_active:
+                        hl = max(12, int(round(au.max_hp * 0.14)))
+                        au.hp = min(au.max_hp, au.hp + hl)
+                    notes.append("💚合体回復")
+                if unison_art.bonus_effect == "genesis":
+                    atk_u.barrier += max(20, int(round(atk_u.max_hp * 0.12)))
+                    notes.append("🔰星界障壁")
+                elif unison_art.bonus_effect == "lifesteal":
+                    dr = max(12, int(round(dmg * 0.18)))
+                    atk_u.hp = min(atk_u.max_hp, atk_u.hp + dr)
+                    notes.append(f"🩸吸血+{dr}")
+                elif unison_art.bonus_effect == "burn" and def_u.hp > 0:
+                    def_u.burn = 3
+                    notes.append("🔥火傷")
+                logs.append(
+                    f"T{turn}: {unison_art.emoji}**【合体技】{atk_u.pet.name}×{partner_u.pet.name}** の『**{unison_art.name}**』！"
+                    f" → **{def_u.pet.name}** に **{dmg}**{'💥' if is_crit else ''}（残{def_u.hp}）{' '.join(notes)}"
+                )
             if atk_u.stats.lifesteal_rate > 0 and dmg > 0:
                 dr = max(6, int(round(dmg * atk_u.stats.lifesteal_rate)))
                 atk_u.hp = min(atk_u.max_hp, atk_u.hp + dr)
@@ -1745,11 +2061,37 @@ def simulate_tag_pvp_battle(
             opp_units.sort(key=lambda t: (element_multiplier(atk_u.stats.element, t.stats.element), -t.hp), reverse=True)
             def_u = opp_units[0] if random.random() < 0.75 else random.choice(opp_units)
 
-            use_skill = (turn % 3 == 0) or (random.random() < 0.22)
-            el_m = element_multiplier(atk_u.stats.element, def_u.stats.element)
-            mult = (1.55 if use_skill else 1.0) * el_m
-            eff_atk = int(round(atk_u.stats.atk * (0.82 if atk_u.burn > 0 else 1.0)))
-            dmg, is_crit = _calc_damage(eff_atk, def_u.stats.defense, atk_u.stats.crit_rate, multiplier=mult)
+            # 味方が2匹生存中なら一定確率で「🌟合体技（ユニゾン奥義）」発動！
+            ally_active = _active_units(qa, idx_a) if side == "A" else _active_units(qb, idx_b)
+            partners = [u for _, u in ally_active if u is not atk_u and u.hp > 0]
+            do_unison = bool(partners) and ((turn % 3 == 0 and random.random() < 0.55) or random.random() < 0.22)
+            unison_art = None
+            use_skill = False
+            partner_u = partners[0] if partners else None
+
+            if do_unison and partner_u is not None:
+                from utils.pet_combos import resolve_unison_art
+
+                unison_art = resolve_unison_art(
+                    atk_u.stats.element,
+                    partner_u.stats.element,
+                    mythical_a=atk_u.pet.is_mythical,
+                    mythical_b=partner_u.pet.is_mythical,
+                )
+                el_m = max(
+                    element_multiplier(atk_u.stats.element, def_u.stats.element),
+                    element_multiplier(partner_u.stats.element, def_u.stats.element),
+                )
+                combined_atk = int(round((atk_u.stats.atk + partner_u.stats.atk * 0.55) * (0.82 if atk_u.burn > 0 else 1.0)))
+                def_eff = int(round(def_u.stats.defense * (0.65 if unison_art.bonus_effect == "pierce" else 1.0)))
+                crit_r = min(0.85, atk_u.stats.crit_rate + (0.25 if unison_art.bonus_effect == "crit" else 0.08))
+                dmg, is_crit = _calc_damage(combined_atk, def_eff, crit_r, multiplier=unison_art.mult * 0.72 * el_m)
+            else:
+                use_skill = (turn % 3 == 0) or (random.random() < 0.22)
+                el_m = element_multiplier(atk_u.stats.element, def_u.stats.element)
+                mult = (1.55 if use_skill else 1.0) * el_m
+                eff_atk = int(round(atk_u.stats.atk * (0.82 if atk_u.burn > 0 else 1.0)))
+                dmg, is_crit = _calc_damage(eff_atk, def_u.stats.defense, atk_u.stats.crit_rate, multiplier=mult)
 
             notes: list[str] = []
             el_tag = element_effectiveness_tag(el_m)
@@ -1762,6 +2104,26 @@ def simulate_tag_pvp_battle(
                 hp_dmg -= ab
                 notes.append(f"🔰障壁-{ab}")
             def_u.hp = max(0, def_u.hp - hp_dmg)
+            if unison_art is not None and partner_u is not None:
+                if unison_art.bonus_effect in ("heal", "genesis"):
+                    for _, au in ally_active:
+                        hl = max(12, int(round(au.max_hp * 0.14)))
+                        au.hp = min(au.max_hp, au.hp + hl)
+                    notes.append("💚合体回復")
+                if unison_art.bonus_effect == "genesis":
+                    atk_u.barrier += max(20, int(round(atk_u.max_hp * 0.12)))
+                    notes.append("🔰星界障壁")
+                elif unison_art.bonus_effect == "lifesteal":
+                    dr = max(12, int(round(dmg * 0.18)))
+                    atk_u.hp = min(atk_u.max_hp, atk_u.hp + dr)
+                    notes.append(f"🩸吸血+{dr}")
+                elif unison_art.bonus_effect == "burn" and def_u.hp > 0:
+                    def_u.burn = 3
+                    notes.append("🔥火傷")
+                logs.append(
+                    f"T{turn}: {unison_art.emoji}**【合体技】{atk_u.pet.name}×{partner_u.pet.name}** の『**{unison_art.name}**』！"
+                    f" → **{def_u.pet.name}** に **{dmg}**{'💥' if is_crit else ''}（残{def_u.hp}）{' '.join(notes)}"
+                )
             if atk_u.stats.lifesteal_rate > 0 and dmg > 0:
                 dr = max(6, int(round(dmg * atk_u.stats.lifesteal_rate)))
                 atk_u.hp = min(atk_u.max_hp, atk_u.hp + dr)
@@ -1783,11 +2145,12 @@ def simulate_tag_pvp_battle(
                     def_u.stun_cd = 2
                     notes.append("⚡スタン")
 
-            tag = "🅰️" if side == "A" else "🅱️"
-            crit_tag = " 💥会心!" if is_crit else ""
-            ntxt = f"（{' / '.join(notes)}）" if notes else ""
-            act = f"{atk_u.stats.skill_emoji}『{atk_u.stats.skill_name}』" if use_skill else "⚔️攻撃"
-            logs.append(f"T{turn}: {tag}**{atk_u.pet.name}** の{act} → **{def_u.pet.name}** に **{dmg}**{crit_tag}{ntxt}（残HP {def_u.hp}）")
+            if unison_art is None:
+                tag = "🅰️" if side == "A" else "🅱️"
+                crit_tag = " 💥会心!" if is_crit else ""
+                ntxt = f"（{' / '.join(notes)}）" if notes else ""
+                act = f"{atk_u.stats.skill_emoji}『{atk_u.stats.skill_name}』" if use_skill else "⚔️攻撃"
+                logs.append(f"T{turn}: {tag}**{atk_u.pet.name}** の{act} → **{def_u.pet.name}** に **{dmg}**{crit_tag}{ntxt}（残HP {def_u.hp}）")
 
         # ターン終了時：リジェネ＆毒・火傷＆控え交代
         for side_lbl, queues, idxs in (("🅰️", qa, idx_a), ("🅱️", qb, idx_b)):
@@ -2057,6 +2420,13 @@ class RaidSession:
     last_skill: dict[int, float] = field(default_factory=dict)
     last_cheer: dict[int, float] = field(default_factory=dict)
     buff_next: bool = False
+    chain_count: int = 0
+    last_chain_at: float = 0.0
+    last_actor_uid: int = 0
+    last_actor_name: str = ""
+    last_actor_el: str = "fire"
+    last_actor_mythical: bool = False
+    unison_gauge: int = 0
     logs: list[str] = field(default_factory=list)
     finished: bool = False
     victory: bool = False
@@ -2111,24 +2481,60 @@ class RaidSession:
             pet, equipped_key, job_key=job_key, job_level=job_level, equipped_skills=equipped_skills
         )
 
-        if action == "attack":
-            left = 8.0 - (now - self.last_attack.get(uid, 0.0))
+        from utils.pet_combos import chain_multiplier, resolve_unison_art, world_boss_overdrive_mult
+
+        is_ultra = self.max_hp >= 400_000
+        atk_cd = 4.0 if is_ultra else 8.0
+        sk_cd = 12.0 if is_ultra else 25.0
+        ch_cd = 10.0 if is_ultra else 20.0
+
+        unison_art = None
+        partner_name = ""
+
+        if action == "unison":
+            if self.unison_gauge < 100:
+                return False, f"🌟 合体ゲージが足りません（現在 **{self.unison_gauge}% / 100%**）。攻撃・必殺技・応援でゲージを貯めてください！"
+            self.unison_gauge = 0
+            partner_name = self.last_actor_name if (self.last_actor_name and self.last_actor_uid != uid) else f"{pet.name}の星霊共鳴"
+            partner_el = self.last_actor_el if self.last_actor_name else stats.element
+            partner_myth = self.last_actor_mythical if self.last_actor_name else pet.is_mythical
+            unison_art = resolve_unison_art(
+                stats.element,
+                partner_el,
+                mythical_a=pet.is_mythical,
+                mythical_b=partner_myth,
+            )
+            mult = unison_art.mult * world_boss_overdrive_mult(self.max_hp, is_unison=True)
+        elif action == "attack":
+            left = atk_cd - (now - self.last_attack.get(uid, 0.0))
             if left > 0:
                 return False, f"次の通常攻撃まであと **{int(left + 0.99)}秒** 待ってください。"
             self.last_attack[uid] = now
-            mult = 1.0
+            self.unison_gauge = min(100, self.unison_gauge + 18)
+            mult = 1.0 * world_boss_overdrive_mult(self.max_hp, is_unison=False)
         elif action == "skill":
-            left = 25.0 - (now - self.last_skill.get(uid, 0.0))
+            left = sk_cd - (now - self.last_skill.get(uid, 0.0))
             if left > 0:
                 return False, f"次の必殺技まであと **{int(left + 0.99)}秒** 待ってください。"
             self.last_skill[uid] = now
-            mult = 2.0
+            self.unison_gauge = min(100, self.unison_gauge + 28)
+            mult = 2.0 * world_boss_overdrive_mult(self.max_hp, is_unison=False)
         else:
-            left = 20.0 - (now - self.last_cheer.get(uid, 0.0))
+            left = ch_cd - (now - self.last_cheer.get(uid, 0.0))
             if left > 0:
                 return False, f"次の応援まであと **{int(left + 0.99)}秒** 待ってください。"
             self.last_cheer[uid] = now
-            mult = 0.65
+            self.unison_gauge = min(100, self.unison_gauge + 35)
+            mult = 0.65 * world_boss_overdrive_mult(self.max_hp, is_unison=False)
+
+        # 連携チェイン判定（20秒以内に攻撃を繋ぐとチェイン増加・最大20Chain=2.52倍！）
+        if self.last_chain_at > 0 and (now - self.last_chain_at) <= 20.0:
+            self.chain_count = min(20, self.chain_count + 1)
+        else:
+            self.chain_count = 1
+        self.last_chain_at = now
+        ch_mult = chain_multiplier(self.chain_count)
+        mult *= ch_mult
 
         boss_el = BOSS_ELEMENTS.get(self.tier_key, "dark")
         el_m = element_multiplier(stats.element, boss_el)
@@ -2136,32 +2542,46 @@ class RaidSession:
         mult *= el_m
 
         boost_tag = ""
-        if self.buff_next and action in ("attack", "skill"):
+        if self.buff_next and action in ("attack", "skill", "unison"):
             mult *= 1.35
             self.buff_next = False
             boost_tag = "（応援強化！）"
+        if self.chain_count >= 2:
+            boost_tag = f"{boost_tag} 🔗{self.chain_count}Chain(×{ch_mult:.2f})".strip()
         if el_tag:
             boost_tag = f"{boost_tag} {el_tag}".strip()
 
-        dmg, is_crit = _calc_damage(stats.atk, self.defense, stats.crit_rate, multiplier=mult)
+        eff_def = int(round(self.defense * (0.65 if (unison_art and unison_art.bonus_effect == "pierce") else 1.0)))
+        eff_crit = min(0.85, stats.crit_rate + (0.25 if (unison_art and unison_art.bonus_effect == "crit") else 0.0))
+        dmg, is_crit = _calc_damage(stats.atk, eff_def, eff_crit, multiplier=mult)
         dealt = min(self.current_hp, dmg)
         self.current_hp = max(0, self.current_hp - dealt)
         self.damages[uid] = self.damages.get(uid, 0) + dealt
         self.pet_names[uid] = f"{pet.species_info['emoji']} {pet.name}"
 
         crit_tag = " 💥**会心！**" if is_crit else ""
-        if action == "skill":
+        if action == "unison" and unison_art is not None:
+            entry = (
+                f"{unison_art.emoji} **【合体技】{pet.name} × {partner_name}** の『**{unison_art.name}**』！"
+                f" **{dealt:,}** 超ダメージ{crit_tag} {boost_tag}"
+            )
+        elif action == "skill":
             entry = (
                 f"{stats.skill_emoji} **{pet.name}** の『{stats.skill_name}』！"
-                f" **{dealt:,}** ダメージ{crit_tag}{boost_tag}"
+                f" **{dealt:,}** ダメージ{crit_tag} {boost_tag}"
             )
         elif action == "cheer":
             self.buff_next = True
             entry = (
-                f"🛡️ **{pet.name}** の応援！ **{dealt:,}** ダメージ＆次の仲間の攻撃を強化！"
+                f"🛡️ **{pet.name}** の応援！ **{dealt:,}** ダメージ＆次の仲間の攻撃を強化＋合体ゲージ+35%！ {boost_tag}"
             )
         else:
-            entry = f"⚔️ **{pet.name}** の攻撃！ **{dealt:,}** ダメージ{crit_tag}{boost_tag}"
+            entry = f"⚔️ **{pet.name}** の攻撃！ **{dealt:,}** ダメージ{crit_tag} {boost_tag}"
+
+        self.last_actor_uid = uid
+        self.last_actor_name = pet.name
+        self.last_actor_el = stats.element
+        self.last_actor_mythical = pet.is_mythical
 
         self.logs.append(entry)
         self.logs = self.logs[-6:]

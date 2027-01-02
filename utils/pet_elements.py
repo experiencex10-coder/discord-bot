@@ -53,12 +53,25 @@ DUNGEON_ELEMENTS: dict[str, str] = {
     "crystal_mine": "light",
     "dragon_valley": "fire",
     "astral_sea": "light",
+    # 追加8ダンジョン
+    "amber_canyon": "fire",
+    "coral_abyss": "water",
+    "emerald_sanctum": "grass",
+    "storm_spire": "light",
+    "blood_citadel": "dark",
+    "starlight_forge": "fire",
+    "zero_dimension": "dark",
+    "genesis_throne": "light",
 }
 
 # レイド・RPGボスの属性
 BOSS_ELEMENTS: dict[str, str] = {
     "normal": "grass",
     "hard": "fire",
+    "ex": "light",
+    "christmas": "water",
+    "birthday": "light",
+    "anniversary": "light",
     "legend": "dark",
     "ice_empress": "water",
     "kraken": "water",
@@ -78,6 +91,16 @@ BOSS_ELEMENTS: dict[str, str] = {
     "nightmare": "dark",
     "catastrophe": "fire",
     "apocalypse": "light",
+    # 追加9レイドボス
+    "inferno_titan": "fire",
+    "glacier_dragon": "water",
+    "eclipse_valkyrie": "dark",
+    "chronos_emperor": "dark",
+    "abyss_leviathan": "water",
+    "radiant_seraph": "light",
+    "chaos_bahamut": "fire",
+    "eternity_void": "dark",
+    "genesis_god": "light",
     # RPGバトル用ボス
     "solo_trial": "grass",
     "solo_knight": "dark",

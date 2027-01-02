@@ -571,6 +571,8 @@ class DungeonExploreSession:
 
         if action == "special" and self.sp < 50:
             action = "attack"
+        if action == "unison" and self.sp < 80:
+            action = "attack"
 
         from utils.pet_elements import element_effectiveness_tag, element_multiplier
         p_el_m = element_multiplier(self.stats.element, enemy.element)
@@ -623,6 +625,48 @@ class DungeonExploreSession:
             tag = "💥会心！" if crit else ""
             et = f" {p_el_tag}" if p_el_tag else ""
             logs.append(f"⚔️ **{self.pet.name}** の攻撃！ {tag}**{dmg}** ダメージ！{et}")
+        elif action == "unison":
+            from utils.pet_combos import resolve_unison_art
+
+            self.sp = max(0, self.sp - 80)
+            partner = getattr(self, "partner_pet", None)
+            p_name = partner.name if partner is not None else "星霊の幻影"
+            p_el = partner.element if partner is not None else self.stats.element
+            p_myth = partner.is_mythical if partner is not None else self.pet.is_mythical
+            art = resolve_unison_art(
+                self.stats.element,
+                p_el,
+                mythical_a=self.pet.is_mythical,
+                mythical_b=p_myth,
+            )
+            eff_def = enemy.defense * (0.15 if art.bonus_effect == "pierce" else 0.25)
+            crit = random.random() < min(0.85, self.stats.crit_rate + (0.25 if art.bonus_effect == "crit" else 0.10))
+            raw = (self.stats.atk * art.mult * 1.15 * self.atk_buff * p_el_m - eff_def) * random.uniform(0.96, 1.15)
+            if crit:
+                raw *= 1.45
+            dmg = max(45, int(round(raw)))
+            dealt = dmg
+            enemy.hp = max(0, enemy.hp - dmg)
+            fx: list[str] = []
+            if art.bonus_effect in ("heal", "genesis"):
+                hl = max(20, int(round(self.max_hp * 0.18)))
+                self.hp = min(self.max_hp, self.hp + hl)
+                fx.append(f"💚回復+{hl}")
+            if art.bonus_effect == "genesis":
+                bar_add = max(25, int(round(self.max_hp * 0.15)))
+                self.barrier += bar_add
+                fx.append(f"🔰障壁+{bar_add}")
+            elif art.bonus_effect == "lifesteal":
+                dr = max(15, int(round(dmg * 0.20)))
+                self.hp = min(self.max_hp, self.hp + dr)
+                fx.append(f"🩸吸血+{dr}")
+            elif art.bonus_effect == "burn" and enemy.hp > 0:
+                enemy.burn_turns = 3
+                fx.append("🔥火傷")
+            et = f" {p_el_tag}" if p_el_tag else ""
+            ct = " 💥会心！" if crit else ""
+            fx_txt = f"（{' / '.join(fx)}）" if fx else ""
+            logs.append(f"{art.emoji} **【合体技】{self.pet.name} × {p_name}** の『**{art.name}**』！ **{dmg}** 超ダメージ{ct}{et}{fx_txt}")
         elif action == "special":
             self.sp = max(0, self.sp - 50)
             raw = (self.stats.atk * 2.15 * self.atk_buff * p_el_m - enemy.defense * 0.25) * random.uniform(0.96, 1.15)

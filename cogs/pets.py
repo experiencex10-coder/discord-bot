@@ -626,6 +626,16 @@ def build_raid_embed(session: RaidSession, guild: discord.Guild | None) -> disco
         value=f"`{hp_bar(session.current_hp, session.max_hp, 16)}` **{session.current_hp:,} / {session.max_hp:,}**",
         inline=False,
     )
+    if not session.finished:
+        from utils.pet_combos import chain_multiplier
+
+        ch_txt = f"🔗 **{session.chain_count} Chain**（倍率 ×{chain_multiplier(session.chain_count):.2f}）" if session.chain_count >= 2 else "🔗 連携待機中（20秒以内の連続攻撃でChain上昇！）"
+        ug_ready = " 🔥**合体技 発動可能！**" if session.unison_gauge >= 100 else ""
+        embed.add_field(
+            name="🌟 連携チェイン ＆ 合体ゲージ",
+            value=f"{ch_txt}\n合体ゲージ: `{hp_bar(session.unison_gauge, 100, 12)}` **{session.unison_gauge}%**{ug_ready}",
+            inline=False,
+        )
 
     top = session.top_contributors(5)
     if top:
@@ -655,7 +665,10 @@ def build_raid_embed(session: RaidSession, guild: discord.Guild | None) -> disco
             value="\n".join(session.logs[-5:]),
             inline=False,
         )
-    embed.set_footer(text="通常攻撃: 8秒 / 必殺技: 25秒 / 応援: 20秒 クールダウン")
+    if session.max_hp >= 400_000:
+        embed.set_footer(text="【超巨大ボス補正】通常4秒 / 必殺12秒 / 応援10秒 CD ｜ 合体ゲージ100%で「🌟合体技」発動！")
+    else:
+        embed.set_footer(text="通常8秒 / 必殺25秒 / 応援20秒 CD ｜ 20秒以内の連続攻撃でChain上昇・ゲージ100%で合体技！")
     return embed
 
 
@@ -851,12 +864,13 @@ class DungeonExploreView(discord.ui.View):
             for label, emoji, act, style in (
                 ("たたかう", "⚔️", "attack", discord.ButtonStyle.primary),
                 ("ひっさつ (SP50)", "✨", "special", discord.ButtonStyle.danger),
+                ("合体技 (SP80)", "🌟", "unison", discord.ButtonStyle.danger),
                 ("ぼうぎょ", "🛡️", "guard", discord.ButtonStyle.success),
             ):
                 btn = discord.ui.Button(label=label, emoji=emoji, style=style, row=0)
                 btn.callback = self._make_combat_cb(act)  # type: ignore[method-assign]
                 self.add_item(btn)
-            flee = discord.ui.Button(label="撤退する", emoji="🏃", style=discord.ButtonStyle.secondary, row=0)
+            flee = discord.ui.Button(label="撤退する", emoji="🏃", style=discord.ButtonStyle.secondary, row=1)
             flee.callback = self._on_flee  # type: ignore[method-assign]
             self.add_item(flee)
 
@@ -1257,6 +1271,12 @@ class RaidBossView(discord.ui.View):
         self, interaction: discord.Interaction, button: discord.ui.Button
     ) -> None:
         await self._handle(interaction, "cheer")
+
+    @discord.ui.button(label="合体技 (ゲージ100%)", emoji="🌟", style=discord.ButtonStyle.danger)
+    async def unison_btn(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        await self._handle(interaction, "unison")
 
     @discord.ui.button(label="出撃ペット変更", emoji="🐾", style=discord.ButtonStyle.secondary)
     async def pick_pet_btn(
@@ -2824,6 +2844,16 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
                 ephemeral=True,
             )
             return
+        if action == "unison" and session.sp < 80:
+            await interaction.response.send_message(
+                f"⚠️ 合体技には SP 80 必要です（現在 {session.sp}/80）。たたかう・ぼうぎょでSPを溜めてください。",
+                ephemeral=True,
+            )
+            return
+        if action == "unison" and getattr(session, "partner_pet", None) is None and interaction.guild is not None:
+            party = self.store.get_party(interaction.guild.id, session.user_id)
+            partner = next((p for p in party if p.slot != session.pet.slot), None)
+            setattr(session, "partner_pet", partner)
         session.combat_action(action)
         if session.state in ("cleared", "defeated"):
             await self._finish_dungeon_session(interaction, session)
