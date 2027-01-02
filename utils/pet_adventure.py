@@ -146,6 +146,62 @@ SPECIES_COMBAT: dict[str, dict] = {
         "support_skill": "聖盾結界・イージスウォール",
         "skill_emoji": "🛡️",
     },
+    # 幻のりすモン（ダンジョン・レイド限定ドロップ5種）
+    "mewra": {
+        "hp_mult": 1.26,
+        "atk_mult": 1.28,
+        "def_mult": 1.22,
+        "spd_mult": 1.28,
+        "crit_bonus": 0.16,
+        "job_name": "僧侶",
+        "skill_name": "星天幻光・セレスティアルノヴァ",
+        "support_skill": "星霊の福音・エターナルヒール",
+        "skill_emoji": "🌠",
+    },
+    "seraphia": {
+        "hp_mult": 1.28,
+        "atk_mult": 1.35,
+        "def_mult": 1.20,
+        "spd_mult": 1.24,
+        "crit_bonus": 0.15,
+        "job_name": "魔法使い",
+        "skill_name": "終焉夢幻・アビスレクイエム",
+        "support_skill": "深淵共鳴・ナイトメアオーラ",
+        "skill_emoji": "🌌",
+    },
+    "ignis": {
+        "hp_mult": 1.22,
+        "atk_mult": 1.34,
+        "def_mult": 1.16,
+        "spd_mult": 1.30,
+        "crit_bonus": 0.16,
+        "job_name": "勇者",
+        "skill_name": "陽神爆炎・ソーラープロミネンス",
+        "support_skill": "不滅の陽炎・サンフレア",
+        "skill_emoji": "🔥",
+    },
+    "luminas": {
+        "hp_mult": 1.34,
+        "atk_mult": 1.22,
+        "def_mult": 1.32,
+        "spd_mult": 1.20,
+        "crit_bonus": 0.13,
+        "job_name": "戦士",
+        "skill_name": "蒼海星波・アビスタイダル",
+        "support_skill": "星海の聖壁・アクアベール",
+        "skill_emoji": "💧",
+    },
+    "sylphy": {
+        "hp_mult": 1.32,
+        "atk_mult": 1.24,
+        "def_mult": 1.28,
+        "spd_mult": 1.24,
+        "crit_bonus": 0.14,
+        "job_name": "僧侶",
+        "skill_name": "世界樹の裁き・ユグドラシル",
+        "support_skill": "永劫の癒やし・フォレストブレス",
+        "skill_emoji": "🌿",
+    },
 }
 
 # 素材・育成アイテム・限定装備の定義
@@ -162,6 +218,42 @@ ITEMS: dict[str, dict] = {
         "emoji": "🧪",
         "kind": "consumable",
         "desc": "げんき全回復・きれいさ+30",
+    },
+    # 幻のりすモン召喚クリスタル（ダンジョン・レイド限定ドロップ）
+    "crystal_mewra": {
+        "name": "幻の召喚晶【星霊ミュウラ】",
+        "emoji": "🌠",
+        "kind": "pet_crystal",
+        "species": "mewra",
+        "desc": "使うと幻のりすモン「星霊ミュウラ（✨光）」を仲間に迎える（高個体値保証！）",
+    },
+    "crystal_seraphia": {
+        "name": "幻の召喚晶【夢幻竜セラフィア】",
+        "emoji": "🌌",
+        "kind": "pet_crystal",
+        "species": "seraphia",
+        "desc": "使うと幻のりすモン「夢幻竜セラフィア（🌙闇）」を仲間に迎える（高個体値保証！）",
+    },
+    "crystal_ignis": {
+        "name": "幻の召喚晶【熾炎鳥イグニス】",
+        "emoji": "🔥",
+        "kind": "pet_crystal",
+        "species": "ignis",
+        "desc": "使うと幻のりすモン「熾炎鳥イグニス（🔥火）」を仲間に迎える（高個体値保証！）",
+    },
+    "crystal_luminas": {
+        "name": "幻の召喚晶【蒼海姫ルミナス】",
+        "emoji": "💧",
+        "kind": "pet_crystal",
+        "species": "luminas",
+        "desc": "使うと幻のりすモン「蒼海姫ルミナス（💧水）」を仲間に迎える（高個体値保証！）",
+    },
+    "crystal_sylphy": {
+        "name": "幻の召喚晶【世界樹の精シルフィ】",
+        "emoji": "🌿",
+        "kind": "pet_crystal",
+        "species": "sylphy",
+        "desc": "使うと幻のりすモン「世界樹の精シルフィ（🌿草）」を仲間に迎える（高個体値保証！）",
     },
     # 素材
     "forest_crystal": {
@@ -1140,6 +1232,68 @@ def compute_combat_stats(
         sphere_unlocked=sb.unlocked_count,
         sphere_completed=sb.completed,
     )
+
+
+# ダンジョン限定 幻のりすモン召喚晶ドロップテーブル: (crystal_item_key, base_rate)
+DUNGEON_PET_DROPS: dict[str, tuple[str, float]] = {
+    "forest": ("crystal_sylphy", 0.03),
+    "mushroom_grove": ("crystal_sylphy", 0.04),
+    "sakura_maze": ("crystal_sylphy", 0.06),
+    "ice_cave": ("crystal_luminas", 0.04),
+    "sea_temple": ("crystal_luminas", 0.05),
+    "volcano": ("crystal_ignis", 0.05),
+    "desert_pyramid": ("crystal_ignis", 0.05),
+    "dragon_valley": ("crystal_ignis", 0.07),
+    "ruins": ("crystal_seraphia", 0.04),
+    "haunted_manor": ("crystal_seraphia", 0.05),
+    "abyss": ("crystal_seraphia", 0.07),
+    "clock_tower": ("crystal_seraphia", 0.07),
+    "sky_castle": ("crystal_mewra", 0.06),
+    "crystal_mine": ("crystal_mewra", 0.06),
+    "arcadia": ("crystal_mewra", 0.08),
+    "astral_sea": ("crystal_mewra", 0.08),
+}
+
+# レイドボス限定 幻のりすモン召喚晶ドロップテーブル: (crystal_item_key, base_rate)
+RAID_PET_DROPS: dict[str, tuple[str, float]] = {
+    "normal": ("crystal_sylphy", 0.06),
+    "hard": ("crystal_ignis", 0.07),
+    "ex": ("crystal_mewra", 0.10),
+    "legend": ("crystal_seraphia", 0.09),
+    "leviathan": ("crystal_luminas", 0.08),
+    "valhalla": ("crystal_mewra", 0.09),
+    "noctis": ("crystal_seraphia", 0.11),
+    "omega": ("crystal_mewra", 0.12),
+    "christmas": ("crystal_mewra", 0.08),
+    "birthday": ("crystal_mewra", 0.08),
+    "anniversary": ("crystal_mewra", 0.10),
+    "halloween": ("crystal_seraphia", 0.08),
+    "newyear": ("crystal_ignis", 0.08),
+    # 激強レイドボスは高確率
+    "nightmare": ("crystal_seraphia", 0.14),
+    "catastrophe": ("crystal_ignis", 0.16),
+    "apocalypse": ("crystal_mewra", 0.18),
+}
+
+
+def roll_dungeon_pet_drop(difficulty_key: str, *, battle_time: bool = False) -> str | None:
+    """ダンジョンクリア時に幻のりすモン召喚晶のドロップを抽選する。"""
+    entry = DUNGEON_PET_DROPS.get(difficulty_key)
+    if entry is None:
+        return None
+    item_key, base_rate = entry
+    rate = min(0.25, base_rate * (1.5 if battle_time else 1.0))
+    return item_key if random.random() < rate else None
+
+
+def roll_raid_pet_drop(tier_key: str, *, is_mvp: bool = False) -> str | None:
+    """レイドボス討伐時に幻のりすモン召喚晶のドロップを抽選する（MVPは+5%）。"""
+    entry = RAID_PET_DROPS.get(tier_key)
+    if entry is None:
+        return None
+    item_key, base_rate = entry
+    rate = min(0.30, base_rate + (0.05 if is_mvp else 0.0))
+    return item_key if random.random() < rate else None
 
 
 def combat_power(stats: CombatStats) -> int:

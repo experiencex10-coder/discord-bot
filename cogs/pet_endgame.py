@@ -30,7 +30,7 @@ from utils.pet_endgame import (
 )
 from utils.pet_jobs import get_job_info, job_level_progress
 from utils.pet_traits import NATURES, format_trait_line, get_nature
-from utils.pets import MAX_PARTY_SIZE, SPECIAL_SPECIES, SPECIES, Pet, PetStore
+from utils.pets import MAX_PARTY_SIZE, MYTHICAL_SPECIES, SPECIAL_SPECIES, SPECIES, Pet, PetStore
 
 logger = logging.getLogger("discord_bot")
 
@@ -44,7 +44,7 @@ EGG_WARM_COOLDOWN_SEC = 600  # 10分ごと
 
 
 def _species_info(species: str) -> dict[str, str]:
-    return SPECIES.get(species) or SPECIAL_SPECIES.get(species) or SPECIES["dog"]
+    return SPECIES.get(species) or SPECIAL_SPECIES.get(species) or MYTHICAL_SPECIES.get(species) or SPECIES["dog"]
 
 
 # ==============================================================================
@@ -431,12 +431,14 @@ class EggBreedSelectView(discord.ui.View):
 # ==============================================================================
 # 4. りすモン図鑑＆コンプリート報酬 (/pet_dex)
 # ==============================================================================
-def _all_species_ordered() -> list[tuple[str, dict[str, str], bool]]:
-    items: list[tuple[str, dict[str, str], bool]] = []
+def _all_species_ordered() -> list[tuple[str, dict[str, str], str]]:
+    items: list[tuple[str, dict[str, str], str]] = []
     for k, v in SPECIES.items():
-        items.append((k, v, False))
+        items.append((k, v, "base"))
     for k, v in SPECIAL_SPECIES.items():
-        items.append((k, v, True))
+        items.append((k, v, "special"))
+    for k, v in MYTHICAL_SPECIES.items():
+        items.append((k, v, "mythical"))
     return items
 
 
@@ -451,27 +453,36 @@ def _dex_embed(
     dex = cog.endgame.get_dex(guild_id, user.id)
     claims = cog.endgame.get_dex_claims(guild_id, user.id)
     found = sum(1 for k, _, _ in all_sp if k in dex)
+    mythical_found = sum(1 for k in MYTHICAL_SPECIES if k in dex)
     shiny_cnt = sum(1 for e in dex.values() if e.shiny_seen)
 
     base_lines: list[str] = []
     special_lines: list[str] = []
+    mythical_lines: list[str] = []
     stage_names = {1: "幼年期", 2: "成長期", 3: "最終進化"}
-    for k, info, is_special in all_sp:
+    for k, info, cat in all_sp:
         entry = dex.get(k)
         if entry is not None:
             st_lbl = stage_names.get(entry.max_stage, f"段階{entry.max_stage}")
             sh_lbl = " ✨色違い済" if entry.shiny_seen else ""
             line = f"✅ {info['emoji']} **{info['name']}**（{st_lbl}{sh_lbl}）"
         else:
-            line = f"❓ ？？？（{'スカウト限定' if is_special else '初期種族'}）"
-        if is_special:
+            lbl = {"base": "初期種族", "special": "スカウト限定", "mythical": "幻・ダンジョン/レイド限定"}[cat]
+            line = f"❓ ？？？（{lbl}）"
+        if cat == "mythical":
+            mythical_lines.append(line)
+        elif cat == "special":
             special_lines.append(line)
         else:
             base_lines.append(line)
 
     ms_lines: list[str] = []
     for mkey, m in DEX_MILESTONES.items():
-        ok = (found >= int(m["req_species"])) and (shiny_cnt >= int(m["req_shiny"]))
+        ok = (
+            found >= int(m.get("req_species", 0))
+            and shiny_cnt >= int(m.get("req_shiny", 0))
+            and mythical_found >= int(m.get("req_mythical", 0))
+        )
         if mkey in claims:
             tag = "✅ 受取済"
         elif ok:
@@ -486,13 +497,14 @@ def _dex_embed(
     embed = discord.Embed(
         title=f"📖 {user.display_name} のりすモン図鑑（{found} / {len(all_sp)}種）",
         description=(
-            f"{hdr}コンプリート率: `{hp_bar(found, len(all_sp), 12)}` **{int(round(found / max(1, len(all_sp)) * 100))}%** ｜ ✨色違い発見: **{shiny_cnt}種**"
+            f"{hdr}コンプリート率: `{hp_bar(found, len(all_sp), 12)}` **{int(round(found / max(1, len(all_sp)) * 100))}%** ｜ 🌠幻: **{mythical_found}/5** ｜ ✨色違い: **{shiny_cnt}種**"
         ),
         color=0x3498DB if found < len(all_sp) else 0xFFD700,
     )
     embed.add_field(name="🐾 初期種族（4種）", value="\n".join(base_lines), inline=False)
     embed.add_field(name="🌟 スカウト限定種族（8種）", value="\n".join(special_lines), inline=False)
-    embed.add_field(name="🏆 図鑑マイルストーン報酬", value="\n".join(ms_lines), inline=False)
+    embed.add_field(name="🌠 幻のりすモン（5種・ダンジョン/レイド限定ドロップ）", value="\n".join(mythical_lines), inline=False)
+    embed.add_field(name="🏆 図鑑マイルストーン報酬", value="\n".join(ms_lines)[:1024], inline=False)
     embed.set_footer(text="パーティにお迎え・進化・色違いを入手すると自動で図鑑に登録されます")
     return embed
 
@@ -511,12 +523,16 @@ class PetDexView(discord.ui.View):
         dex = self.cog.endgame.get_dex(self.guild_id, self.user.id)
         claims = self.cog.endgame.get_dex_claims(self.guild_id, self.user.id)
         found = sum(1 for k, _, _ in all_sp if k in dex)
+        mythical_found = sum(1 for k in MYTHICAL_SPECIES if k in dex)
         shiny_cnt = sum(1 for e in dex.values() if e.shiny_seen)
 
         claimable = [
             (k, m)
             for k, m in DEX_MILESTONES.items()
-            if k not in claims and found >= int(m["req_species"]) and shiny_cnt >= int(m["req_shiny"])
+            if k not in claims
+            and found >= int(m.get("req_species", 0))
+            and shiny_cnt >= int(m.get("req_shiny", 0))
+            and mythical_found >= int(m.get("req_mythical", 0))
         ]
         for idx, (mkey, m) in enumerate(claimable[:5]):
             btn = discord.ui.Button(

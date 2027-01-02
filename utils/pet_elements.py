@@ -27,6 +27,12 @@ SPECIES_DEFAULT_ELEMENT: dict[str, str] = {
     "griffin": "light",
     "snow_rabbit": "water",
     "star_slime": "dark",
+    # 幻のりすモン5種
+    "mewra": "light",
+    "seraphia": "dark",
+    "ignis": "fire",
+    "luminas": "water",
+    "sylphy": "grass",
 }
 
 # ダンジョンごとの標準属性

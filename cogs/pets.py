@@ -25,6 +25,8 @@ from utils.pet_adventure import (
     compute_combat_stats,
     hp_bar,
     is_battle_time,
+    roll_dungeon_pet_drop,
+    roll_raid_pet_drop,
     roll_scout,
     simulate_dungeon,
     simulate_pvp_battle,
@@ -65,6 +67,7 @@ from utils.pet_jobs import (
 from utils.pets import (
     ACTION_LABELS,
     FOOD_MAX,
+    MYTHICAL_SPECIES,
     NAME_MAX,
     PET_ACCESSORIES,
     SPECIAL_SPECIES,
@@ -168,7 +171,7 @@ def _food_line(pet: Pet) -> str:
 
 def pet_gif_filename(pet: Pet, *, accessory: str | None = None) -> str:
     """進化段階・レベル・気分・装飾品ごとに一意なファイル名を返し、Discordの古い画像キャッシュを防ぐ。"""
-    species = pet.species if (pet.species in SPECIES or pet.species in SPECIAL_SPECIES) else "dog"
+    species = pet.species if (pet.species in SPECIES or pet.species in SPECIAL_SPECIES or pet.species in MYTHICAL_SPECIES) else "dog"
     stage = evolution_stage(pet.level)
     mood_code = abs(hash(mood_text(pet))) % 1000
     acc_tag = accessory or "none"
@@ -309,7 +312,7 @@ def pet_status_embed(
 
 
 def pet_file(pet: Pet, *, accessory: str | None = None) -> discord.File:
-    species = pet.species if (pet.species in SPECIES or pet.species in SPECIAL_SPECIES) else "dog"
+    species = pet.species if (pet.species in SPECIES or pet.species in SPECIAL_SPECIES or pet.species in MYTHICAL_SPECIES) else "dog"
     gif_bytes = render_pet_gif(species, pet.level, mood=mood_text(pet), accessory=accessory, is_shiny=pet.is_shiny)
     return discord.File(io.BytesIO(gif_bytes), filename=pet_gif_filename(pet, accessory=accessory))
 
@@ -1359,6 +1362,8 @@ class BagItemSelect(discord.ui.Select):
                 tag = "【装備】"
             elif info["kind"] == "skill_book":
                 tag = "【秘伝習得】"
+            elif info["kind"] == "pet_crystal":
+                tag = "【幻召喚】"
             else:
                 tag = "【使用】"
             options.append(
@@ -2715,12 +2720,21 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             info = ITEMS.get(item_key)
             if info:
                 drop_labels.append(f"{info['emoji']} **{info['name']}** ×{qty}")
+        mythical_banner = ""
+        if session.state == "cleared":
+            crystal_key = roll_dungeon_pet_drop(session.difficulty_key, battle_time=session.battle_time)
+            if crystal_key and crystal_key in ITEMS:
+                self.store.add_item(guild.id, session.user_id, crystal_key, 1)
+                ci = ITEMS[crystal_key]
+                drop_labels.append(f"{ci['emoji']} **{ci['name']}** ×1")
+                mythical_banner = f"\n🌈🌠 **奇跡のドロップ！！ {ci['emoji']} {ci['name']} を獲得しました！**（`/pet bag` から召喚できます！）"
         jxp_gain = (68 if session.battle_time else 45) if session.state == "cleared" else (27 if session.battle_time else 18)
         jkey, _, j_old, j_new = self.store.add_job_xp(guild.id, session.user_id, jxp_gain, species=session.pet.species)
         reward_txt = (
             f"エサ **+{food_gain}** / 成長 **+{xp_gain}**{_level_up_note(updated, old_lv, new_lv)}"
             f"{_job_xp_note(jkey, jxp_gain, j_old, j_new)}\n"
             + ("ドロップ: " + "、".join(drop_labels) if drop_labels else "ドロップ: なし")
+            + mythical_banner
         )
         await interaction.response.edit_message(
             embed=_dungeon_explore_embed(session, reward_summary=reward_txt),
@@ -3179,6 +3193,7 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         top = session.top_contributors(len(session.damages) or 1)
         mvp_id = top[0][0] if (victory and top) else None
         level_notes: list[str] = []
+        mythical_winners: list[str] = []
         final_evolutions: list[tuple[discord.Member, Pet, int, int]] = []
 
         for uid, dmg in session.damages.items():
@@ -3198,6 +3213,13 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
                 )
                 if session.drop_item:
                     self.store.add_item(session.guild_id, uid, session.drop_item, 1)
+                c_key = roll_raid_pet_drop(session.tier_key, is_mvp=is_mvp)
+                if c_key and c_key in ITEMS:
+                    self.store.add_item(session.guild_id, uid, c_key, 1)
+                    ci = ITEMS[c_key]
+                    m_u = guild.get_member(uid) if guild else None
+                    u_name = m_u.display_name if m_u else f"ID:{uid}"
+                    mythical_winners.append(f"• **{u_name}** → {ci['emoji']} **{ci['name']}**")
             else:
                 updated, old_lv, new_lv = self.store.apply_adventure_result(
                     session.guild_id,
@@ -3233,6 +3255,12 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
                 ),
                 inline=False,
             )
+            if mythical_winners:
+                embed.add_field(
+                    name="🌈🌠 奇跡の幻ペット召喚晶ドロップ！（`/pet bag` で召喚）",
+                    value="\n".join(mythical_winners[:10]),
+                    inline=False,
+                )
         elif session.damages:
             embed.add_field(
                 name="🎁 参加報酬",
@@ -3438,6 +3466,61 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
                 await self._maybe_celebrate_final_evolution(guild, member, updated, old_lv, new_lv, fallback)
                 return
 
+        if info["kind"] == "pet_crystal":
+            import random as _rnd
+            from utils.pet_traits import format_trait_line, roll_nature
+
+            sp_key = str(info.get("species", ""))
+            if sp_key not in MYTHICAL_SPECIES:
+                await interaction.response.send_message("⚠️ 召喚対象の幻ペットが見つかりませんでした。", ephemeral=True)
+                return
+            party = self.store.get_party(guild.id, member.id)
+            if len(party) >= MAX_PARTY_SIZE:
+                await interaction.response.send_message(
+                    f"⚠️ パーティが満員（{MAX_PARTY_SIZE}/{MAX_PARTY_SIZE}匹）です！\n"
+                    "先に `/pet release` で空き枠を作ってから、もう一度 `/pet bag` で召喚してください（クリスタルは消費されません）。",
+                    ephemeral=True,
+                )
+                return
+            if not self.store.consume_item(guild.id, member.id, item_key, 1):
+                await interaction.response.send_message("⚠️ 召喚クリスタルを所持していません。", ephemeral=True)
+                return
+            sp_info = MYTHICAL_SPECIES[sp_key]
+            nat = roll_nature()
+            is_shiny = _rnd.random() < 0.10  # 幻召喚は色違い率10%
+            iv = _rnd.randint(5, 10)         # 高個体値保証 (+5%〜+10%)
+            summoned = self.store.adopt(
+                guild.id,
+                member.id,
+                sp_info["name"][:NAME_MAX],
+                sp_key,
+                allow_special=True,
+                nature=nat,
+                is_shiny=is_shiny,
+                iv_bonus=iv,
+            )
+            if summoned is None:
+                self.store.add_item(guild.id, member.id, item_key, 1)
+                await interaction.response.send_message("⚠️ 召喚処理に失敗しました（クリスタルを返還しました）。", ephemeral=True)
+                return
+            shiny_banner = "🌈✨ **さらに超レア！色違い（シャイニー）の幻が降臨しました！！** ✨🌈\n" if summoned.is_shiny else ""
+            await interaction.response.edit_message(
+                content=None,
+                embed=discord.Embed(
+                    title=f"🌠 幻のりすモン降臨！ — {summoned.display_name_with_shiny}",
+                    description=(
+                        f"{shiny_banner}"
+                        f"{sp_info['emoji']} **{summoned.display_name_with_shiny}**（{element_label(summoned.element)} / 枠{summoned.slot}/{MAX_PARTY_SIZE}）が仲間に加わりました！\n"
+                        f"*{sp_info['flavor']}*\n"
+                        f"{format_trait_line(summoned.nature, summoned.is_shiny, summoned.iv_bonus)}\n\n"
+                        "👉 `/pet_party` でパーティを確認・`/pet_sphere` でスフィア盤を強化できます！"
+                    ),
+                    color=0xFFD700 if summoned.is_shiny else 0x9B59B6,
+                ),
+                view=None,
+            )
+            return
+
         if info["kind"] == "skill_book":
             from utils.pet_skills import PET_SKILLS
 
@@ -3482,7 +3565,7 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             title=f"🎒 {member.display_name} のりすモンバッグ",
             color=0xD4AF37,
         )
-        eq_lines, use_lines, book_lines, mat_lines = [], [], [], []
+        eq_lines, use_lines, book_lines, crystal_lines, mat_lines = [], [], [], [], []
         for k, qty in inv.items():
             info = ITEMS.get(k)
             if not info:
@@ -3495,16 +3578,20 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
                 use_lines.append(line)
             elif info["kind"] == "skill_book":
                 book_lines.append(line)
+            elif info["kind"] == "pet_crystal":
+                crystal_lines.append(line)
             else:
                 mat_lines.append(line)
 
+        if crystal_lines:
+            embed.add_field(name="🌠 幻の召喚クリスタル（下のメニューから召喚可）", value="\n".join(crystal_lines)[:1024], inline=False)
         embed.add_field(name="🛡️ 限定装備", value="\n".join(eq_lines)[:1024] or "なし", inline=False)
         embed.add_field(name="🍖 育成アイテム", value="\n".join(use_lines)[:1024] or "なし", inline=False)
         if book_lines:
             embed.add_field(name="📖 秘伝スキル書（下のメニューから習得可）", value="\n".join(book_lines)[:1024], inline=False)
         embed.add_field(name="💠 素材", value="\n".join(mat_lines)[:1024] or "なし", inline=False)
 
-        if eq_lines or use_lines or book_lines:
+        if eq_lines or use_lines or book_lines or crystal_lines:
             view = discord.ui.View(timeout=180)
             view.add_item(BagItemSelect(self, member.id, inv, equipped))
             await interaction.response.send_message(embed=embed, view=view, ephemeral=True)

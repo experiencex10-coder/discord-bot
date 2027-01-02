@@ -68,9 +68,28 @@ DEX_MILESTONES: dict[str, dict] = {
         "label": "初の色違い（シャイニー）発見",
         "req_species": 0,
         "req_shiny": 1,
+        "req_mythical": 0,
         "coins": 2000,
         "food": 5,
         "premium_food": 2,
+    },
+    "mythical_1": {
+        "label": "幻のりすモン 初発見",
+        "req_species": 0,
+        "req_shiny": 0,
+        "req_mythical": 1,
+        "coins": 3000,
+        "food": 8,
+        "premium_food": 3,
+    },
+    "mythical_5": {
+        "label": "幻のりすモン 全5種コンプリート",
+        "req_species": 0,
+        "req_shiny": 0,
+        "req_mythical": 5,
+        "coins": 12000,
+        "food": 20,
+        "premium_food": 8,
     },
 }
 

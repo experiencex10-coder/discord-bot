@@ -43,6 +43,12 @@ FORM_NAMES: dict[str, tuple[str, str, str]] = {
     "griffin": ("小グリフォン", "烈風のグリフォン", "蒼天の覇王グリフォン"),
     "snow_rabbit": ("雪玉うさぎ", "銀雪のうさぎ", "月宮の聖兎ルナ"),
     "star_slime": ("ぷに星スライム", "星冠スライム", "星界王スライム"),
+    # 幻のりすモン（全5種）
+    "mewra": ("星の子ミュウラ", "星霊ミュウラ", "星天の幻霊ミュウラ"),
+    "seraphia": ("夢幻の幼竜", "夢幻竜セラフィア", "終焉の幻星竜セラフィア"),
+    "ignis": ("太陽の雛鳥", "熾炎鳥イグニス", "創世の陽神鳥イグニス"),
+    "luminas": ("深海の雫獣", "蒼海姫ルミナス", "星海聖女ルミナス"),
+    "sylphy": ("若葉の精霊", "世界樹の精シルフィ", "永劫の聖樹霊シルフィ"),
 }
 
 # スカウトで出会える特別なりすモン（全8種）
@@ -55,6 +61,15 @@ SPECIAL_SPECIES: dict[str, dict[str, str]] = {
     "griffin": {"name": "金翼のグリフォン", "emoji": "🦅", "flavor": "黄金の翼で風を切り裂く天空の守護者"},
     "snow_rabbit": {"name": "雪うさぎルナ", "emoji": "❄️", "flavor": "月光の雪原からやってきた可憐な聖兎"},
     "star_slime": {"name": "星屑スライム", "emoji": "🌟", "flavor": "星のかけらが集まって生まれた不思議な相棒"},
+}
+
+# ダンジョン・レイド限定ドロップの「幻のりすモン」（全5種）
+MYTHICAL_SPECIES: dict[str, dict[str, str]] = {
+    "mewra": {"name": "星霊ミュウラ", "emoji": "🌠", "flavor": "星々の祈りから生まれた幻の光精霊"},
+    "seraphia": {"name": "夢幻竜セラフィア", "emoji": "🌌", "flavor": "悪夢と星海の狭間を翔ける幻の古竜"},
+    "ignis": {"name": "熾炎鳥イグニス", "emoji": "🔥", "flavor": "太陽の核を宿す不滅の幻神鳥"},
+    "luminas": {"name": "蒼海姫ルミナス", "emoji": "💧", "flavor": "深海の星明かりを纏う幻の水精獣"},
+    "sylphy": {"name": "世界樹の精シルフィ", "emoji": "🌿", "flavor": "世界樹の祝福を授かった幻の森精霊"},
 }
 
 # 旧・3段階レベルの必要成長量。移行用。
@@ -450,10 +465,15 @@ class Pet:
         return ("★" * lv) if lv > 0 else ""
 
     @property
+    def is_mythical(self) -> bool:
+        return self.species in MYTHICAL_SPECIES
+
+    @property
     def display_name_with_shiny(self) -> str:
+        my = "🌠" if self.is_mythical else ""
         sh = "✨" if self.is_shiny else ""
         st = f" {self.awakening_stars}" if self.awakening > 0 else ""
-        return f"{sh}{self.name}{st}"
+        return f"{my}{sh}{self.name}{st}"
 
     @property
     def element_label(self) -> str:
@@ -474,6 +494,7 @@ class Pet:
         return (
             SPECIES.get(self.species)
             or SPECIAL_SPECIES.get(self.species)
+            or MYTHICAL_SPECIES.get(self.species)
             or LEGACY_SPECIES.get(self.species)
             or SPECIES["dog"]
         )
@@ -1151,7 +1172,7 @@ class PetStore:
         """空きスロット（最大6匹）へペットをお迎えし、そのペットを育成対象にする（性格・色違い・個体値付与）。"""
         from utils.pet_elements import normalize_element
         from utils.pet_traits import NATURES, roll_iv_bonus, roll_nature, roll_shiny
-        if species not in SPECIES and not (allow_special and species in SPECIAL_SPECIES):
+        if species not in SPECIES and not (allow_special and (species in SPECIAL_SPECIES or species in MYTHICAL_SPECIES)):
             return None
         cleaned = normalize_name(name)
         if cleaned is None:
@@ -1593,7 +1614,7 @@ class PetStore:
 
     def set_species(self, guild_id: int, user_id: int, species: str, new_name: str | None = None) -> Pet | None:
         """スカウトした特別りすモンを相棒として迎える（レベル・育成は引き継ぐ）。"""
-        if species not in SPECIES and species not in SPECIAL_SPECIES:
+        if species not in SPECIES and species not in SPECIAL_SPECIES and species not in MYTHICAL_SPECIES:
             return None
         with self._lock:
             pet = self._fetch(guild_id, user_id)

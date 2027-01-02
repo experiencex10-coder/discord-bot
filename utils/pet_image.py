@@ -24,7 +24,14 @@ SPECIAL_SPECIES_KEYS = (
     "snow_rabbit",
     "star_slime",
 )
-ALL_SPECIES_KEYS = SPECIES_KEYS + SPECIAL_SPECIES_KEYS
+MYTHICAL_SPECIES_KEYS = (
+    "mewra",
+    "seraphia",
+    "ignis",
+    "luminas",
+    "sylphy",
+)
+ALL_SPECIES_KEYS = SPECIES_KEYS + SPECIAL_SPECIES_KEYS + MYTHICAL_SPECIES_KEYS
 CHART_ORDER = ("dog", "cat", "owl", "fox")
 SPECIES_LABELS = {
     "dog": "犬",
