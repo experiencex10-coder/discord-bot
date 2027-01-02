@@ -135,6 +135,17 @@ class PetPartyView(discord.ui.View):
             el_sel.callback = self._on_element
             self.add_item(el_sel)
 
+            cur_food = active.food if active else 0
+            feed_btn = discord.ui.Button(
+                label=f"パーティ全員にエサをあげる（所持エサ: {cur_food}個）",
+                emoji="🍖",
+                style=discord.ButtonStyle.success if cur_food > 0 else discord.ButtonStyle.secondary,
+                disabled=(cur_food <= 0),
+                row=2,
+            )
+            feed_btn.callback = self._on_feed_all
+            self.add_item(feed_btn)
+
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.owner_id:
             await interaction.response.send_message("本人のみ操作できます。", ephemeral=True)
@@ -168,6 +179,22 @@ class PetPartyView(discord.ui.View):
         await self._refresh(
             interaction,
             f"✨ **{updated.name}** の属性を **{element_label(updated.element)}** に変更しました！",
+        )
+
+    async def _on_feed_all(self, interaction: discord.Interaction) -> None:
+        fed, skipped, rem_food = self.cog.store.feed_party(self.guild_id, self.owner_id)
+        if not fed:
+            reason = skipped[0][2] if skipped else "エサをあげられるペットがいませんでした。"
+            await self._refresh(interaction, f"⚠️ 一括エサやりできませんでした（{reason}）")
+            return
+        fed_txt = "・".join(
+            f"**{name}**" + (f"(Lv.{old}→**{new}**🎉)" if new > old else "")
+            for _, name, old, new in fed
+        )
+        skip_txt = f"\n⏳ クールダウン中/スキップ: {len(skipped)}匹" if skipped else ""
+        await self._refresh(
+            interaction,
+            f"🍖 **{len(fed)}匹に一括でエサをあげました！**（💠 +{len(fed)} SP / 残りエサ **{rem_food}** 個）\n対象: {fed_txt}{skip_txt}",
         )
 
 

@@ -1282,13 +1282,42 @@ class RaidBossView(discord.ui.View):
 
 
 class ScoutAcceptView(discord.ui.View):
-    """スカウトで出会った特別りすモンを仲間に迎えるビュー。"""
+    """スカウトで出会った特別りすモンを仲間に迎えるビュー（その場でお別れ＆入れ替え対応）。"""
 
-    def __init__(self, cog: PetCog, user_id: int, species: str) -> None:
+    def __init__(self, cog: PetCog, guild_id: int, user_id: int, species: str) -> None:
         super().__init__(timeout=120)
         self.cog = cog
+        self.guild_id = guild_id
         self.user_id = user_id
         self.species = species
+
+        party = cog.store.get_party(guild_id, user_id)
+        is_full = len(party) >= MAX_PARTY_SIZE
+
+        if party:
+            from utils.pet_traits import get_nature
+
+            swap_opts = [
+                discord.SelectOption(
+                    label=f"枠{p.slot}: {p.display_name_with_shiny}（Lv.{p.level} / {element_label(p.element)}）とお別れ"[:100],
+                    value=str(p.slot),
+                    emoji=p.species_info["emoji"],
+                    description=f"性格:{get_nature(p.nature).name} / 個体+{p.iv_bonus}% — お別れして新ペットを迎える"[:100],
+                )
+                for p in party[:MAX_PARTY_SIZE]
+            ]
+            swap_sel = discord.ui.Select(
+                placeholder="🗑️ 不要なペットとお別れしてスカウトする（入れ替え）",
+                options=swap_opts,
+                row=0,
+            )
+            swap_sel.callback = self._on_swap_release
+            self.add_item(swap_sel)
+
+        if is_full:
+            self.recruit.label = f"満員({len(party)}/{MAX_PARTY_SIZE})：上のメニューから入れ替え選択"
+            self.recruit.style = discord.ButtonStyle.secondary
+            self.recruit.disabled = True
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user_id:
@@ -1298,46 +1327,72 @@ class ScoutAcceptView(discord.ui.View):
             return False
         return True
 
-    @discord.ui.button(label="スカウトして仲間にする", emoji="🤝", style=discord.ButtonStyle.success)
-    async def recruit(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        assert interaction.guild is not None
+    async def _on_swap_release(self, interaction: discord.Interaction) -> None:
+        from utils.pet_traits import format_trait_line
+
+        slot = int(interaction.data["values"][0])  # type: ignore[index]
         info = SPECIAL_SPECIES[self.species]
-        party = self.cog.store.get_party(interaction.guild.id, self.user_id)
+        removed = self.cog.store.release_slot(self.guild_id, self.user_id, slot)
+        if removed is None:
+            await interaction.response.send_message("⚠️ 選択した枠のペットが見つかりませんでした。", ephemeral=True)
+            return
+        added = self.cog.store.adopt(
+            self.guild_id,
+            self.user_id,
+            str(info["name"]),
+            self.species,
+            allow_special=True,
+        )
         self.stop()
-        if len(party) < MAX_PARTY_SIZE:
-            added = self.cog.store.adopt(
-                interaction.guild.id,
-                self.user_id,
-                str(info["name"]),
-                self.species,
-                allow_special=True,
-            )
-            if added is not None:
-                await interaction.response.edit_message(
-                    content=(
-                        f"🎉 {info['emoji']} **{added.name}**（{element_label(added.element)}）を **枠{added.slot}/{MAX_PARTY_SIZE}** にスカウトしました！\n"
-                        f"`/pet_party` から育成するペットをいつでも切り替えられます！"
-                    ),
-                    embed=None,
-                    view=None,
-                )
-                return
-        updated = self.cog.store.set_species(interaction.guild.id, self.user_id, self.species)
-        if updated is None:
-            await interaction.response.edit_message(
-                content="⚠️ スカウトに失敗しました。", view=None
-            )
+        if added is None:
+            await interaction.response.edit_message(content="⚠️ スカウト処理に失敗しました。", embed=None, view=None)
             return
         await interaction.response.edit_message(
             content=(
-                f"🎉 {info['emoji']} **{info['name']}** をスカウトしました！（パーティ満員のため育成中の相棒へ反映）\n"
-                f"相棒 **{updated.name}**（Lv.{updated.level}）が新たな姿になりました！"
+                f"👋 **枠{slot}: {removed.display_name_with_shiny}**（Lv.{removed.level}）とお別れしました。\n"
+                f"🎉 {info['emoji']} **{added.display_name_with_shiny}**（{element_label(added.element)}）を **枠{added.slot}/{MAX_PARTY_SIZE}** にスカウトしました！\n"
+                f"{format_trait_line(added.nature, added.is_shiny, added.iv_bonus)}\n"
+                f"👉 `/pet_party` から育成するペットをいつでも切り替えられます！"
             ),
             embed=None,
             view=None,
         )
 
-    @discord.ui.button(label="今回は見送る", style=discord.ButtonStyle.secondary)
+    @discord.ui.button(label="空き枠へスカウトして仲間にする", emoji="🤝", style=discord.ButtonStyle.success, row=1)
+    async def recruit(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        assert interaction.guild is not None
+        from utils.pet_traits import format_trait_line
+
+        info = SPECIAL_SPECIES[self.species]
+        party = self.cog.store.get_party(interaction.guild.id, self.user_id)
+        if len(party) >= MAX_PARTY_SIZE:
+            await interaction.response.send_message(
+                f"⚠️ パーティが満員（{MAX_PARTY_SIZE}/{MAX_PARTY_SIZE}匹）です。上のメニューからお別れするペットを選んで入れ替えてください！",
+                ephemeral=True,
+            )
+            return
+        self.stop()
+        added = self.cog.store.adopt(
+            interaction.guild.id,
+            self.user_id,
+            str(info["name"]),
+            self.species,
+            allow_special=True,
+        )
+        if added is None:
+            await interaction.response.edit_message(content="⚠️ スカウトに失敗しました。", embed=None, view=None)
+            return
+        await interaction.response.edit_message(
+            content=(
+                f"🎉 {info['emoji']} **{added.display_name_with_shiny}**（{element_label(added.element)}）を **枠{added.slot}/{MAX_PARTY_SIZE}** にスカウトしました！\n"
+                f"{format_trait_line(added.nature, added.is_shiny, added.iv_bonus)}\n"
+                f"👉 `/pet_party` から育成するペットをいつでも切り替えられます！"
+            ),
+            embed=None,
+            view=None,
+        )
+
+    @discord.ui.button(label="今回は見送る", style=discord.ButtonStyle.secondary, row=1)
     async def skip(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         self.stop()
         await interaction.response.edit_message(
@@ -3393,7 +3448,7 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             await interaction.response.send_message(
                 embed=embed,
                 file=file,
-                view=ScoutAcceptView(self, member.id, res.found_species),
+                view=ScoutAcceptView(self, guild.id, member.id, res.found_species),
             )
             return
 

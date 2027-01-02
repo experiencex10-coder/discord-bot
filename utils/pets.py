@@ -1396,6 +1396,78 @@ class PetStore:
                 self._write(result.pet)
             return result
 
+    def feed_party(
+        self,
+        guild_id: int,
+        user_id: int,
+        now: float | None = None,
+    ) -> tuple[list[tuple[int, str, int, int]], list[tuple[int, str, str]], int]:
+        """パーティ全員へ一括でエサをあげる。
+        Returns: (fed: [(slot, name, old_lv, new_lv)], skipped: [(slot, name, reason)], remaining_food)
+        """
+        now = time.time() if now is None else now
+        fed: list[tuple[int, str, int, int]] = []
+        skipped: list[tuple[int, str, str]] = []
+        with self._lock:
+            active = self._fetch(guild_id, user_id)
+            if active is None:
+                return fed, skipped, 0
+            cur_food = int(active.food)
+            vc_sec = float(active.vc_seconds)
+            eq = active.equipped
+            rows = self._conn.execute(
+                """
+                SELECT guild_id, user_id, slot, name, species, element,
+                       hunger, happiness, energy, cleanliness, xp,
+                       created_at, updated_at, last_feed, last_play, last_rest, last_clean,
+                       nature, is_shiny, iv_bonus, awakening
+                FROM pet_party_slots
+                WHERE guild_id = ? AND user_id = ?
+                ORDER BY slot ASC
+                """,
+                (guild_id, user_id),
+            ).fetchall()
+            if not rows:
+                party_pets = [active]
+            else:
+                party_pets = [
+                    self._slot_row_to_pet(r, food=cur_food, vc_seconds=vc_sec, equipped=eq)
+                    for r in rows
+                ]
+
+            for p in party_pets:
+                p_with_food = replace(p, food=cur_food)
+                if cur_food <= 0:
+                    skipped.append((p.slot, p.name, "エサ不足"))
+                    continue
+                old_lv = p.level
+                res = apply_care(p_with_food, "feed", now=now)
+                if not res.ok or res.pet is None:
+                    skipped.append((p.slot, p.name, res.message))
+                    continue
+                cur_food = int(res.pet.food)
+                if res.pet.slot == active.slot:
+                    self._write(res.pet)
+                else:
+                    self._write_slot(res.pet)
+                fed.append((res.pet.slot, res.pet.name, old_lv, res.pet.level))
+
+            # アクティブ行のエサ残量を最終値で確実に同期
+            self._conn.execute(
+                "UPDATE pets SET food = ? WHERE guild_id = ? AND user_id = ?",
+                (cur_food, guild_id, user_id),
+            )
+            self._conn.commit()
+
+        if fed:
+            try:
+                from utils.pet_endgame import grant_sphere_points
+
+                grant_sphere_points(guild_id, user_id, len(fed))
+            except Exception:
+                pass
+        return fed, skipped, cur_food
+
     def add_vc_seconds(self, guild_id: int, user_id: int, seconds: float) -> Pet | None:
         if seconds <= 0:
             return self.get(guild_id, user_id)
