@@ -1339,7 +1339,8 @@ class PetStore:
                 """
                 SELECT guild_id, user_id, slot, name, species, element,
                        hunger, happiness, energy, cleanliness, xp,
-                       created_at, updated_at, last_feed, last_play, last_rest, last_clean
+                       created_at, updated_at, last_feed, last_play, last_rest, last_clean,
+                       nature, is_shiny, iv_bonus, awakening
                 FROM pet_party_slots
                 WHERE guild_id = ? AND user_id = ? AND slot = ?
                 """,
@@ -1361,7 +1362,8 @@ class PetStore:
                     """
                     SELECT guild_id, user_id, slot, name, species, element,
                            hunger, happiness, energy, cleanliness, xp,
-                           created_at, updated_at, last_feed, last_play, last_rest, last_clean
+                           created_at, updated_at, last_feed, last_play, last_rest, last_clean,
+                           nature, is_shiny, iv_bonus, awakening
                     FROM pet_party_slots
                     WHERE guild_id = ? AND user_id = ?
                     ORDER BY slot ASC LIMIT 1
@@ -1485,7 +1487,7 @@ class PetStore:
                 """
                 SELECT guild_id, user_id, name, species, hunger, happiness, energy, cleanliness,
                        xp, created_at, updated_at, last_feed, last_play, last_rest, last_clean,
-                       food, vc_seconds
+                       food, vc_seconds, element, active_slot, nature, is_shiny, iv_bonus, awakening
                 FROM pets
                 """
             ).fetchall()
@@ -1540,7 +1542,8 @@ class PetStore:
                     """
                     SELECT guild_id, user_id, slot, name, species, element,
                            hunger, happiness, energy, cleanliness, xp,
-                           created_at, updated_at, last_feed, last_play, last_rest, last_clean
+                           created_at, updated_at, last_feed, last_play, last_rest, last_clean,
+                           nature, is_shiny, iv_bonus, awakening
                     FROM pet_party_slots
                     WHERE guild_id = ? AND user_id = ? AND slot = ?
                     """,
