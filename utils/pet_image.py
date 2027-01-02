@@ -31,7 +31,17 @@ MYTHICAL_SPECIES_KEYS = (
     "luminas",
     "sylphy",
 )
-ALL_SPECIES_KEYS = SPECIES_KEYS + SPECIAL_SPECIES_KEYS + MYTHICAL_SPECIES_KEYS
+MECHA_SPECIES_KEYS = (
+    "rx_stella",
+    "crimson_z",
+    "freedom_wing",
+    "psycho_unicorn",
+    "zero_wing",
+    "double_x",
+    "aerial_gund",
+    "turn_butterfly",
+)
+ALL_SPECIES_KEYS = SPECIES_KEYS + SPECIAL_SPECIES_KEYS + MYTHICAL_SPECIES_KEYS + MECHA_SPECIES_KEYS
 CHART_ORDER = ("dog", "cat", "owl", "fox")
 SPECIES_LABELS = {
     "dog": "犬",

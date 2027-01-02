@@ -33,6 +33,15 @@ SPECIES_DEFAULT_ELEMENT: dict[str, str] = {
     "ignis": "fire",
     "luminas": "water",
     "sylphy": "grass",
+    # SDメカ機体8機
+    "rx_stella": "light",
+    "crimson_z": "fire",
+    "freedom_wing": "water",
+    "psycho_unicorn": "dark",
+    "zero_wing": "light",
+    "double_x": "water",
+    "aerial_gund": "grass",
+    "turn_butterfly": "light",
 }
 
 # ダンジョンごとの標準属性
@@ -62,6 +71,13 @@ DUNGEON_ELEMENTS: dict[str, str] = {
     "starlight_forge": "fire",
     "zero_dimension": "dark",
     "genesis_throne": "light",
+    # 宇宙要塞ダンジョン6種
+    "space_solomon": "fire",
+    "space_abaoaqu": "dark",
+    "space_axis": "fire",
+    "space_angel_halo": "light",
+    "space_messiah": "water",
+    "space_laplace": "dark",
 }
 
 # レイド・RPGボスの属性
@@ -101,6 +117,13 @@ BOSS_ELEMENTS: dict[str, str] = {
     "chaos_bahamut": "fire",
     "eternity_void": "dark",
     "genesis_god": "light",
+    # 巨大MAレイドボス6種
+    "ma_big_arc": "grass",
+    "ma_red_comet": "fire",
+    "ma_psycho_destroyer": "dark",
+    "ma_neo_astral": "light",
+    "ma_devil_colony": "dark",
+    "ma_neo_zeon_omega": "fire",
     # RPGバトル用ボス
     "solo_trial": "grass",
     "solo_knight": "dark",

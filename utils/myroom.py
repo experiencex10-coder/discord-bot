@@ -50,6 +50,7 @@ WALLPAPERS = {
     "mint": {"name": "ミント", "luxury": False},
     "sakura": {"name": "桜", "luxury": False},
     "damask": {"name": "ダマスク", "luxury": True},
+    "hangar": {"name": "MS格納庫（ハンガー）", "luxury": True},
 }
 
 FLOORS = {
@@ -60,6 +61,7 @@ FLOORS = {
     "nighttile": {"name": "夜のタイル", "luxury": False},
     "marble": {"name": "大理石", "luxury": True},
     "parquet": {"name": "寄木", "luxury": True},
+    "steel_deck": {"name": "格納庫スチール床", "luxury": True},
 }
 
 CATEGORIES = {
@@ -118,6 +120,11 @@ ITEMS: dict[str, dict[str, str | int]] = {
     "loveseat": {"name": "ラブソファ", "price": 350, "rarity": "R", "category": "sofa", "kind": "sofa"},
     "velvet": {"name": "ベルベットソファ", "price": 1200, "rarity": "SR", "category": "luxury", "kind": "sofa"},
     "table": {"name": "テーブル", "price": 200, "rarity": "N", "category": "table", "kind": "table"},
+    # ガンダム格納庫・ガンプラ家具
+    "gunpla_shelf": {"name": "ガンプラ展示棚", "price": 950, "rarity": "SR", "category": "storage", "kind": "shelf"},
+    "cockpit_chair": {"name": "コクピットチェア", "price": 1200, "rarity": "SR", "category": "sofa", "kind": "sofa"},
+    "mini_ms_diorama": {"name": "ミニMSジオラマ", "price": 1500, "rarity": "SR", "category": "decor", "kind": "decor"},
+    "haro_lamp": {"name": "ハロ型ルームランプ", "price": 680, "rarity": "R", "category": "light", "kind": "lamp"},
     "desk": {"name": "机", "price": 220, "rarity": "N", "category": "table", "kind": "table"},
     "dining": {"name": "ダイニングテーブル", "price": 400, "rarity": "R", "category": "table", "kind": "table"},
     "marbletable": {"name": "大理石テーブル", "price": 1400, "rarity": "SR", "category": "luxury", "kind": "table"},

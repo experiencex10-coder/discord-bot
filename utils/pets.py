@@ -49,6 +49,15 @@ FORM_NAMES: dict[str, tuple[str, str, str]] = {
     "ignis": ("太陽の雛鳥", "熾炎鳥イグニス", "創世の陽神鳥イグニス"),
     "luminas": ("深海の雫獣", "蒼海姫ルミナス", "星海聖女ルミナス"),
     "sylphy": ("若葉の精霊", "世界樹の精シルフィ", "永劫の聖樹霊シルフィ"),
+    # SDメカ機体（全8機）
+    "rx_stella": ("試作星機RX-01", "白き星機・RX-ステラ", "最終決戦仕様RX-ステラΩ"),
+    "crimson_z": ("紅い指揮官機", "紅い彗星機・クリムゾンZ", "真紅の流星・クリムゾンΩ"),
+    "freedom_wing": ("蒼翼試作機", "蒼翼機・フリーダムウイング", "星界殲滅・ストライクフリーダム"),
+    "psycho_unicorn": ("一角獣フレーム", "感応機・サイコユニコーン", "結晶覚醒・ユニコーンNT-D"),
+    "zero_wing": ("白翼試作機", "天使翼機・ゼロウイング", "零式熾天使・ゼロカスタム"),
+    "double_x": ("月光試作機", "月光砲機・ダブルX", "蒼月殲滅・ダブルX-Gファルコン"),
+    "aerial_gund": ("水星フレーム", "水星機・エアリアルG", "パーメット8・エアリアル改修型"),
+    "turn_butterfly": ("白髭古代機", "白髭機・ターン∀", "創世の翼・ターン∀月光蝶"),
 }
 
 # スカウトで出会える特別なりすモン（全8種）
@@ -70,6 +79,18 @@ MYTHICAL_SPECIES: dict[str, dict[str, str]] = {
     "ignis": {"name": "熾炎鳥イグニス", "emoji": "🔥", "flavor": "太陽の核を宿す不滅の幻神鳥"},
     "luminas": {"name": "蒼海姫ルミナス", "emoji": "💧", "flavor": "深海の星明かりを纏う幻の水精獣"},
     "sylphy": {"name": "世界樹の精シルフィ", "emoji": "🌿", "flavor": "世界樹の祝福を授かった幻の森精霊"},
+}
+
+# 宇宙要塞ダンジョン・巨大MAレイド限定のSDメカ機体（全8機）
+MECHA_SPECIES: dict[str, dict[str, str]] = {
+    "rx_stella": {"name": "白き星機・RX-ステラ", "emoji": "🤍", "flavor": "宇宙世紀を切り拓いた伝説の白いエース機"},
+    "crimson_z": {"name": "紅い彗星機・クリムゾンZ", "emoji": "❤️", "flavor": "通常の3倍の機動力を誇る真紅の指揮官機"},
+    "freedom_wing": {"name": "蒼翼機・フリーダムウイング", "emoji": "🪽", "flavor": "蒼き翼を広げ全砲門を放つ自由の機体"},
+    "psycho_unicorn": {"name": "感応機・サイコユニコーン", "emoji": "💜", "flavor": "サイコフレームが共鳴し可能性を拓く一角獣"},
+    "zero_wing": {"name": "天使翼機・ゼロウイング", "emoji": "🕊️", "flavor": "純白の翼とツイン・バスターライフルを携える天使機"},
+    "double_x": {"name": "月光砲機・ダブルX", "emoji": "🌙", "flavor": "月のマイクロウェーブで極大砲を放つ決戦機"},
+    "aerial_gund": {"name": "水星機・エアリアルG", "emoji": "💠", "flavor": "GUND-ARMとガンビットを自在に操る水星の機体"},
+    "turn_butterfly": {"name": "白髭機・ターン∀", "emoji": "🦋", "flavor": "ナノマシンの翼『月光蝶』を宿す究極の古代機"},
 }
 
 # 旧・3段階レベルの必要成長量。移行用。
@@ -469,8 +490,12 @@ class Pet:
         return self.species in MYTHICAL_SPECIES
 
     @property
+    def is_mecha(self) -> bool:
+        return self.species in MECHA_SPECIES
+
+    @property
     def display_name_with_shiny(self) -> str:
-        my = "🌠" if self.is_mythical else ""
+        my = "🌠" if self.is_mythical else ("🤖" if self.is_mecha else "")
         sh = "✨" if self.is_shiny else ""
         st = f" {self.awakening_stars}" if self.awakening > 0 else ""
         return f"{my}{sh}{self.name}{st}"
@@ -495,6 +520,7 @@ class Pet:
             SPECIES.get(self.species)
             or SPECIAL_SPECIES.get(self.species)
             or MYTHICAL_SPECIES.get(self.species)
+            or MECHA_SPECIES.get(self.species)
             or LEGACY_SPECIES.get(self.species)
             or SPECIES["dog"]
         )
@@ -1172,7 +1198,7 @@ class PetStore:
         """空きスロット（最大6匹）へペットをお迎えし、そのペットを育成対象にする（性格・色違い・個体値付与）。"""
         from utils.pet_elements import normalize_element
         from utils.pet_traits import NATURES, roll_iv_bonus, roll_nature, roll_shiny
-        if species not in SPECIES and not (allow_special and (species in SPECIAL_SPECIES or species in MYTHICAL_SPECIES)):
+        if species not in SPECIES and not (allow_special and (species in SPECIAL_SPECIES or species in MYTHICAL_SPECIES or species in MECHA_SPECIES)):
             return None
         cleaned = normalize_name(name)
         if cleaned is None:
@@ -1689,7 +1715,7 @@ class PetStore:
 
     def set_species(self, guild_id: int, user_id: int, species: str, new_name: str | None = None) -> Pet | None:
         """スカウトした特別りすモンを相棒として迎える（レベル・育成は引き継ぐ）。"""
-        if species not in SPECIES and species not in SPECIAL_SPECIES and species not in MYTHICAL_SPECIES:
+        if species not in SPECIES and species not in SPECIAL_SPECIES and species not in MYTHICAL_SPECIES and species not in MECHA_SPECIES:
             return None
         with self._lock:
             pet = self._fetch(guild_id, user_id)

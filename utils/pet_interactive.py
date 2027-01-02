@@ -7,6 +7,7 @@ import time
 from dataclasses import dataclass, field
 
 from utils.pet_adventure import (
+    ALL_DUNGEONS,
     DUNGEONS,
     ITEMS,
     CombatStats,
@@ -406,7 +407,7 @@ class DungeonExploreSession:
 
     @property
     def dungeon_info(self) -> dict:
-        return DUNGEONS[self.dungeon_key]
+        return ALL_DUNGEONS[self.dungeon_key]
 
     @classmethod
     def create(
@@ -614,8 +615,11 @@ class DungeonExploreSession:
 
         dealt = 0
         if action == "attack":
-            crit = random.random() < self.stats.crit_rate
-            raw = (self.stats.atk * 1.32 * self.atk_buff * p_el_m - enemy.defense * 0.38) * random.uniform(0.92, 1.12)
+            from utils.pet_combos import roll_newtype_awakening
+
+            nt_hit, nt_mult, nt_tag = roll_newtype_awakening(self.hp / max(1, self.max_hp), is_mecha=self.pet.is_mecha)
+            crit = random.random() < (self.stats.crit_rate + (0.20 if nt_hit else 0.0))
+            raw = (self.stats.atk * 1.32 * self.atk_buff * p_el_m * nt_mult - enemy.defense * 0.38) * random.uniform(0.92, 1.12)
             if crit:
                 raw *= 1.5
             dmg = max(12, int(round(raw)))
@@ -624,7 +628,8 @@ class DungeonExploreSession:
             self.sp = min(100, self.sp + 35)
             tag = "💥会心！" if crit else ""
             et = f" {p_el_tag}" if p_el_tag else ""
-            logs.append(f"⚔️ **{self.pet.name}** の攻撃！ {tag}**{dmg}** ダメージ！{et}")
+            nt = f" {nt_tag}" if nt_hit else ""
+            logs.append(f"⚔️ **{self.pet.name}** の攻撃！ {tag}**{dmg}** ダメージ！{et}{nt}")
         elif action == "unison":
             from utils.pet_combos import resolve_unison_art
 
@@ -633,11 +638,17 @@ class DungeonExploreSession:
             p_name = partner.name if partner is not None else "星霊の幻影"
             p_el = partner.element if partner is not None else self.stats.element
             p_myth = partner.is_mythical if partner is not None else self.pet.is_mythical
+            p_mech = partner.is_mecha if partner is not None else self.pet.is_mecha
+            p_sp = partner.species if partner is not None else self.pet.species
             art = resolve_unison_art(
                 self.stats.element,
                 p_el,
                 mythical_a=self.pet.is_mythical,
                 mythical_b=p_myth,
+                mecha_a=self.pet.is_mecha,
+                mecha_b=p_mech,
+                species_a=self.pet.species,
+                species_b=p_sp,
             )
             eff_def = enemy.defense * (0.15 if art.bonus_effect == "pierce" else 0.25)
             crit = random.random() < min(0.85, self.stats.crit_rate + (0.25 if art.bonus_effect == "crit" else 0.10))

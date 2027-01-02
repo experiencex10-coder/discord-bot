@@ -202,6 +202,95 @@ SPECIES_COMBAT: dict[str, dict] = {
         "support_skill": "永劫の癒やし・フォレストブレス",
         "skill_emoji": "🌿",
     },
+    # SDメカ機体（全8機・宇宙要塞＆巨大MAレイド限定）
+    "rx_stella": {
+        "hp_mult": 1.26,
+        "atk_mult": 1.28,
+        "def_mult": 1.26,
+        "spd_mult": 1.24,
+        "crit_bonus": 0.14,
+        "job_name": "勇者",
+        "skill_name": "ラストシューティング",
+        "support_skill": "コア・ファイター緊急修復",
+        "skill_emoji": "🤍",
+    },
+    "crimson_z": {
+        "hp_mult": 1.18,
+        "atk_mult": 1.30,
+        "def_mult": 1.14,
+        "spd_mult": 1.42,
+        "crit_bonus": 0.17,
+        "job_name": "戦士",
+        "skill_name": "紅い彗星キック・三倍速突撃",
+        "support_skill": "シャア専用バーニア加速",
+        "skill_emoji": "❤️",
+    },
+    "freedom_wing": {
+        "hp_mult": 1.24,
+        "atk_mult": 1.34,
+        "def_mult": 1.20,
+        "spd_mult": 1.32,
+        "crit_bonus": 0.16,
+        "job_name": "魔法使い",
+        "skill_name": "ハイマット・フルバースト",
+        "support_skill": "フェイズシフト装甲展開",
+        "skill_emoji": "🪽",
+    },
+    "psycho_unicorn": {
+        "hp_mult": 1.28,
+        "atk_mult": 1.35,
+        "def_mult": 1.28,
+        "spd_mult": 1.26,
+        "crit_bonus": 0.16,
+        "job_name": "勇者",
+        "skill_name": "NT-D覚醒・サイコフィールド",
+        "support_skill": "シールドファンネル防護",
+        "skill_emoji": "💜",
+    },
+    "zero_wing": {
+        "hp_mult": 1.22,
+        "atk_mult": 1.38,
+        "def_mult": 1.18,
+        "spd_mult": 1.30,
+        "crit_bonus": 0.18,
+        "job_name": "魔法使い",
+        "skill_name": "ツイン・バスターライフル最大出力",
+        "support_skill": "ゼロシステム未来予測",
+        "skill_emoji": "🕊️",
+    },
+    "double_x": {
+        "hp_mult": 1.26,
+        "atk_mult": 1.40,
+        "def_mult": 1.22,
+        "spd_mult": 1.22,
+        "crit_bonus": 0.15,
+        "job_name": "戦士",
+        "skill_name": "ツイン・サテライトキャノン発射",
+        "support_skill": "マイクロウェーブ受信チャージ",
+        "skill_emoji": "🌙",
+    },
+    "aerial_gund": {
+        "hp_mult": 1.30,
+        "atk_mult": 1.28,
+        "def_mult": 1.32,
+        "spd_mult": 1.28,
+        "crit_bonus": 0.15,
+        "job_name": "僧侶",
+        "skill_name": "GUND-ARM・ガンビット一斉射撃",
+        "support_skill": "エスカッシャン絶対防御",
+        "skill_emoji": "💠",
+    },
+    "turn_butterfly": {
+        "hp_mult": 1.34,
+        "atk_mult": 1.36,
+        "def_mult": 1.30,
+        "spd_mult": 1.32,
+        "crit_bonus": 0.17,
+        "job_name": "勇者",
+        "skill_name": "月光蝶である！",
+        "support_skill": "ナノスキン自己修復",
+        "skill_emoji": "🦋",
+    },
 }
 
 # 素材・育成アイテム・限定装備の定義
@@ -255,6 +344,28 @@ ITEMS: dict[str, dict] = {
         "species": "sylphy",
         "desc": "使うと幻のりすモン「世界樹の精シルフィ（🌿草）」を仲間に迎える（高個体値保証！）",
     },
+    # SDメカ機体 召喚クリスタル（全8機）
+    "crystal_rx_stella": {"name": "機体コア【白き星機・RX-ステラ】", "emoji": "🤍", "kind": "pet_crystal", "species": "rx_stella", "desc": "使うとSD機体「白き星機・RX-ステラ（✨光）」を仲間に迎える！"},
+    "crystal_crimson_z": {"name": "機体コア【紅い彗星機・クリムゾンZ】", "emoji": "❤️", "kind": "pet_crystal", "species": "crimson_z", "desc": "使うとSD機体「紅い彗星機・クリムゾンZ（🔥火）」を仲間に迎える！"},
+    "crystal_freedom_wing": {"name": "機体コア【蒼翼機・フリーダムウイング】", "emoji": "🪽", "kind": "pet_crystal", "species": "freedom_wing", "desc": "使うとSD機体「蒼翼機・フリーダムウイング（💧水）」を仲間に迎える！"},
+    "crystal_psycho_unicorn": {"name": "機体コア【感応機・サイコユニコーン】", "emoji": "💜", "kind": "pet_crystal", "species": "psycho_unicorn", "desc": "使うとSD機体「感応機・サイコユニコーン（🌙闇）」を仲間に迎える！"},
+    "crystal_zero_wing": {"name": "機体コア【天使翼機・ゼロウイング】", "emoji": "🕊️", "kind": "pet_crystal", "species": "zero_wing", "desc": "使うとSD機体「天使翼機・ゼロウイング（✨光）」を仲間に迎える！"},
+    "crystal_double_x": {"name": "機体コア【月光砲機・ダブルX】", "emoji": "🌙", "kind": "pet_crystal", "species": "double_x", "desc": "使うとSD機体「月光砲機・ダブルX（💧水）」を仲間に迎える！"},
+    "crystal_aerial_gund": {"name": "機体コア【水星機・エアリアルG】", "emoji": "💠", "kind": "pet_crystal", "species": "aerial_gund", "desc": "使うとSD機体「水星機・エアリアルG（🌿草）」を仲間に迎える！"},
+    "crystal_turn_butterfly": {"name": "機体コア【白髭機・ターン∀】", "emoji": "🦋", "kind": "pet_crystal", "species": "turn_butterfly", "desc": "使うと究極SD機体「白髭機・ターン∀（✨光）」を仲間に迎える！"},
+    # ガンダム系メカ素材＆専用メカ装備
+    "gundarium_alloy": {"name": "ガンダリウム合金", "emoji": "🔩", "kind": "material", "desc": "宇宙要塞で回収される超高剛性レアメタル"},
+    "psycho_shard": {"name": "サイコフレーム片", "emoji": "🔮", "kind": "material", "desc": "ニュータイプの感応波を増幅する結晶片"},
+    "solar_core": {"name": "太陽炉コア", "emoji": "☀️", "kind": "material", "desc": "半永久的に粒子を生み出す高出力動力炉"},
+    "permet_crystal": {"name": "パーメット鉱石", "emoji": "💠", "kind": "material", "desc": "GUND-ARMのデータリンクに不可欠な水星鉱石"},
+    "nanomachine_dust": {"name": "月光蝶ナノマシン", "emoji": "🦋", "kind": "material", "desc": "文明を還す虹色のナノマシン粒子"},
+    "beam_saber": {"name": "ビームサーベル", "emoji": "⚔️", "kind": "equip", "hp": 80, "atk": 38, "defense": 16, "spd": 20, "crit": 0.08, "desc": "メカ装備：HP+80 / 攻撃+38 / 防御+16 / 素早さ+20 / 会心+8%"},
+    "all_range_funnel": {"name": "オールレンジ・ファンネル", "emoji": "🪽", "kind": "equip", "hp": 110, "atk": 44, "defense": 24, "spd": 26, "crit": 0.10, "desc": "メカ装備：HP+110 / 攻撃+44 / 防御+24 / 素早さ+26 / 会心+10%"},
+    "i_field_gen": {"name": "Iフィールド発生装置", "emoji": "🛡️", "kind": "equip", "hp": 190, "atk": 28, "defense": 48, "spd": 16, "crit": 0.06, "desc": "メカ重装甲：HP+190 / 攻撃+28 / 防御+48 / 素早さ+16 / 会心+6%"},
+    "twin_buster_rifle": {"name": "ツイン・バスターライフル", "emoji": "💥", "kind": "equip", "hp": 130, "atk": 58, "defense": 26, "spd": 24, "crit": 0.12, "desc": "極大ビーム砲：HP+130 / 攻撃+58 / 防御+26 / 素早さ+24 / 会心+12%"},
+    "twin_satellite_cannon": {"name": "ツイン・サテライトキャノン", "emoji": "🌙", "kind": "equip", "hp": 160, "atk": 62, "defense": 30, "spd": 20, "crit": 0.11, "desc": "月光極大砲：HP+160 / 攻撃+62 / 防御+30 / 素早さ+20 / 会心+11%"},
+    "photon_torpedo": {"name": "フォトン・トルピード", "emoji": "⚛️", "kind": "equip", "hp": 175, "atk": 60, "defense": 36, "spd": 28, "crit": 0.12, "desc": "反物質兵器：HP+175 / 攻撃+60 / 防御+36 / 素早さ+28 / 会心+12%"},
+    "moonlight_butterfly_unit": {"name": "月光蝶システム", "emoji": "🦋", "kind": "equip", "hp": 195, "atk": 56, "defense": 42, "spd": 34, "crit": 0.13, "desc": "究極メカ装備：HP+195 / 攻撃+56 / 防御+42 / 素早さ+34 / 会心+13%"},
     # 素材
     "forest_crystal": {
         "name": "森の結晶",
@@ -980,6 +1091,96 @@ DUNGEONS: dict[str, dict] = {
     },
 }
 
+# ガンダム宇宙要塞ダンジョン（全6ステージ：/gundam dungeon 専用）
+GUNDAM_DUNGEONS: dict[str, dict] = {
+    "space_solomon": {
+        "name": "🛰️ 宇宙要塞ソロモン攻略戦",
+        "rec_level": 35,
+        "waves": [
+            ("量産型ザク部隊", "🟢", 420, 74, 40),
+            ("ドム三連星（ジェットストリーム）", "🟣", 520, 88, 46),
+        ],
+        "boss": ("巨大MA・ビグ・アーク試作機", "🛰️", 1480, 142, 74),
+        "reward_food": 7,
+        "reward_xp": 10,
+        "material": "gundarium_alloy",
+        "equip": "beam_saber",
+        "equip_chance": 0.30,
+    },
+    "space_abaoaqu": {
+        "name": "🔴 最終防衛線・ア・バオア・クー",
+        "rec_level": 55,
+        "waves": [
+            ("ゲルググ親衛隊", "🔴", 680, 112, 58),
+            ("サイコミュ試験機", "🔮", 790, 128, 66),
+        ],
+        "boss": ("紅い彗星の決戦機・ジオングΩ", "🔴", 2300, 210, 104),
+        "reward_food": 8,
+        "reward_xp": 14,
+        "material": "psycho_shard",
+        "equip": "all_range_funnel",
+        "equip_chance": 0.32,
+    },
+    "space_axis": {
+        "name": "☄️ アクシズ落下阻止戦",
+        "rec_level": 72,
+        "waves": [
+            ("ヤクト・ドーガ隊", "⚡", 920, 148, 76),
+            ("サイコフレーム実験機", "💜", 1060, 166, 84),
+        ],
+        "boss": ("真紅の総帥機・サザビーΩ", "☄️", 3050, 268, 134),
+        "reward_food": 9,
+        "reward_xp": 17,
+        "material": "psycho_shard",
+        "equip": "i_field_gen",
+        "equip_chance": 0.32,
+    },
+    "space_angel_halo": {
+        "name": "🕊️ 天空要塞エンジェル・ハイロゥ",
+        "rec_level": 82,
+        "waves": [
+            ("モビルドール軍団", "🤖", 1120, 176, 88),
+            ("ゼロシステム迎撃機", "🕊️", 1260, 194, 96),
+        ],
+        "boss": ("白き熾天使・ウイングゼロΩ", "💥", 3550, 312, 150),
+        "reward_food": 10,
+        "reward_xp": 19,
+        "material": "solar_core",
+        "equip": "twin_buster_rifle",
+        "equip_chance": 0.34,
+    },
+    "space_messiah": {
+        "name": "🌙 機動要塞メサイア決戦",
+        "rec_level": 90,
+        "waves": [
+            ("ドラグーン防衛隊", "🪽", 1280, 198, 98),
+            ("パーメット防衛ガンビット", "💠", 1420, 216, 108),
+        ],
+        "boss": ("月光殲滅要塞・ダブルXコア", "🌙", 4100, 348, 168),
+        "reward_food": 11,
+        "reward_xp": 22,
+        "material": "permet_crystal",
+        "equip": "twin_satellite_cannon",
+        "equip_chance": 0.35,
+    },
+    "space_laplace": {
+        "name": "🦋 最終宙域・黒歴史の繭",
+        "rec_level": 100,
+        "waves": [
+            ("フォトン艦隊・自律兵器", "⚛️", 1480, 224, 112),
+            ("黒歴史の守護神・ターンX", "🦋", 1680, 246, 124),
+        ],
+        "boss": ("創世月光機・ターン∀アルテマ", "🦋", 4800, 385, 192),
+        "reward_food": 12,
+        "reward_xp": 26,
+        "material": "nanomachine_dust",
+        "equip": "moonlight_butterfly_unit",
+        "equip_chance": 0.38,
+    },
+}
+
+ALL_DUNGEONS: dict[str, dict] = {**DUNGEONS, **GUNDAM_DUNGEONS}
+
 RAID_TIERS: dict[str, dict] = {
     "normal": {
         "name": "🐉 暴走した森竜",
@@ -1298,6 +1499,90 @@ RAID_TIERS: dict[str, dict] = {
     },
 }
 
+# 巨大モビルアーマー（MA）＆エース機レイドボス（全6体：/gundam raid 専用）
+GUNDAM_RAIDS: dict[str, dict] = {
+    "ma_big_arc": {
+        "name": "🛰️ 巨大MA・ビグ・アーク",
+        "subtitle": "【宇宙要塞MA・HP8万】Iフィールド搭載の重装甲要塞（🛡️ Iフィールド発生装置ドロップ！）",
+        "max_hp": 80000,
+        "defense": 150,
+        "duration_sec": 600,
+        "reward_food": 15,
+        "reward_xp": 28,
+        "mvp_food": 6,
+        "mvp_xp": 10,
+        "drop_item": "i_field_gen",
+        "color": 0x27AE60,
+    },
+    "ma_red_comet": {
+        "name": "🔴 紅い彗星・シャア専用カスタムΩ",
+        "subtitle": "【エース機決戦・HP15万】通常の3倍の機動戦！（🪽 オールレンジ・ファンネルドロップ！）",
+        "max_hp": 150000,
+        "defense": 175,
+        "duration_sec": 780,
+        "reward_food": 18,
+        "reward_xp": 36,
+        "mvp_food": 8,
+        "mvp_xp": 14,
+        "drop_item": "all_range_funnel",
+        "color": 0xE74C3C,
+    },
+    "ma_psycho_destroyer": {
+        "name": "💜 巨大MA・サイコ・デストロイヤー",
+        "subtitle": "【感応波決戦・HP35万】サイコフレーム暴走！（💥 ツイン・バスターライフルドロップ！）",
+        "max_hp": 350000,
+        "defense": 195,
+        "duration_sec": 960,
+        "reward_food": 20,
+        "reward_xp": 46,
+        "mvp_food": 10,
+        "mvp_xp": 18,
+        "drop_item": "twin_buster_rifle",
+        "color": 0x8E44AD,
+    },
+    "ma_neo_astral": {
+        "name": "🌙 衛星要塞・ネオ・アストラルコア",
+        "subtitle": "【月光砲決戦・HP80万】オーバードライブ発動！（🌙 ツイン・サテライトキャノンドロップ！）",
+        "max_hp": 800000,
+        "defense": 215,
+        "duration_sec": 1200,
+        "reward_food": 20,
+        "reward_xp": 60,
+        "mvp_food": 12,
+        "mvp_xp": 22,
+        "drop_item": "twin_satellite_cannon",
+        "color": 0x2980B9,
+    },
+    "ma_devil_colony": {
+        "name": "⚛️ 究極コロニー・デビルアルテマ",
+        "subtitle": "【超絶MA・HP180万】反物質兵器戦！（⚛️ フォトン・トルピードドロップ！）",
+        "max_hp": 1800000,
+        "defense": 235,
+        "duration_sec": 1500,
+        "reward_food": 20,
+        "reward_xp": 85,
+        "mvp_food": 15,
+        "mvp_xp": 30,
+        "drop_item": "photon_torpedo",
+        "color": 0x34495E,
+    },
+    "ma_neo_zeon_omega": {
+        "name": "🦋 最終決戦兵器・ネオ・ジオンΩ",
+        "subtitle": "【宇宙世紀最終決戦・HP350万！】連携＆月光蝶合体技で撃破せよ！（🦋 月光蝶システム！）",
+        "max_hp": 3500000,
+        "defense": 255,
+        "duration_sec": 1800,
+        "reward_food": 20,
+        "reward_xp": 135,
+        "mvp_food": 20,
+        "mvp_xp": 45,
+        "drop_item": "moonlight_butterfly_unit",
+        "color": 0xFFD700,
+    },
+}
+
+ALL_RAIDS: dict[str, dict] = {**RAID_TIERS, **GUNDAM_RAIDS}
+
 
 def is_battle_time(settings: PetGuildSettings, now: datetime | None = None) -> bool:
     """現在時刻（日本時間）が設定されたバトルタイム内かどうかを返す。"""
@@ -1512,6 +1797,13 @@ DUNGEON_PET_DROPS: dict[str, tuple[str, float]] = {
     "starlight_forge": ("crystal_ignis", 0.07),
     "zero_dimension": ("crystal_seraphia", 0.08),
     "genesis_throne": ("crystal_mewra", 0.10),
+    # 宇宙要塞ダンジョン6種（SD機体コアドロップ！）
+    "space_solomon": ("crystal_rx_stella", 0.12),
+    "space_abaoaqu": ("crystal_crimson_z", 0.12),
+    "space_axis": ("crystal_psycho_unicorn", 0.14),
+    "space_angel_halo": ("crystal_zero_wing", 0.14),
+    "space_messiah": ("crystal_freedom_wing", 0.15),
+    "space_laplace": ("crystal_turn_butterfly", 0.16),
 }
 
 # レイドボス限定 幻のりすモン召喚晶ドロップテーブル: (crystal_item_key, base_rate)
@@ -1543,6 +1835,13 @@ RAID_PET_DROPS: dict[str, tuple[str, float]] = {
     "chaos_bahamut": ("crystal_ignis", 0.22),
     "eternity_void": ("crystal_seraphia", 0.24),
     "genesis_god": ("crystal_mewra", 0.25),
+    # 巨大MAレイドボス6種（SD機体コアドロップ！）
+    "ma_big_arc": ("crystal_rx_stella", 0.18),
+    "ma_red_comet": ("crystal_crimson_z", 0.20),
+    "ma_psycho_destroyer": ("crystal_aerial_gund", 0.22),
+    "ma_neo_astral": ("crystal_double_x", 0.24),
+    "ma_devil_colony": ("crystal_zero_wing", 0.26),
+    "ma_neo_zeon_omega": ("crystal_turn_butterfly", 0.28),
 }
 
 
@@ -2433,7 +2732,7 @@ class RaidSession:
 
     @classmethod
     def create(cls, guild_id: int, channel_id: int, tier_key: str) -> "RaidSession":
-        spec = RAID_TIERS[tier_key]
+        spec = ALL_RAIDS[tier_key]
         now = time.time()
         return cls(
             guild_id=guild_id,
@@ -2498,11 +2797,17 @@ class RaidSession:
             partner_name = self.last_actor_name if (self.last_actor_name and self.last_actor_uid != uid) else f"{pet.name}の星霊共鳴"
             partner_el = self.last_actor_el if self.last_actor_name else stats.element
             partner_myth = self.last_actor_mythical if self.last_actor_name else pet.is_mythical
+            partner_mech = getattr(self, "last_actor_mecha", False) if self.last_actor_name else pet.is_mecha
+            partner_sp = getattr(self, "last_actor_species", "") if self.last_actor_name else pet.species
             unison_art = resolve_unison_art(
                 stats.element,
                 partner_el,
                 mythical_a=pet.is_mythical,
                 mythical_b=partner_myth,
+                mecha_a=pet.is_mecha,
+                mecha_b=partner_mech,
+                species_a=pet.species,
+                species_b=partner_sp,
             )
             mult = unison_art.mult * world_boss_overdrive_mult(self.max_hp, is_unison=True)
         elif action == "attack":
@@ -2551,6 +2856,12 @@ class RaidSession:
         if el_tag:
             boost_tag = f"{boost_tag} {el_tag}".strip()
 
+        from utils.pet_combos import roll_newtype_awakening
+        nt_hit, nt_mult, nt_tag = roll_newtype_awakening(1.0, is_mecha=pet.is_mecha)
+        if nt_hit:
+            mult *= nt_mult
+            boost_tag = f"{boost_tag} {nt_tag}".strip()
+
         eff_def = int(round(self.defense * (0.65 if (unison_art and unison_art.bonus_effect == "pierce") else 1.0)))
         eff_crit = min(0.85, stats.crit_rate + (0.25 if (unison_art and unison_art.bonus_effect == "crit") else 0.0))
         dmg, is_crit = _calc_damage(stats.atk, eff_def, eff_crit, multiplier=mult)
@@ -2582,6 +2893,8 @@ class RaidSession:
         self.last_actor_name = pet.name
         self.last_actor_el = stats.element
         self.last_actor_mythical = pet.is_mythical
+        self.last_actor_mecha = pet.is_mecha
+        self.last_actor_species = pet.species
 
         self.logs.append(entry)
         self.logs = self.logs[-6:]

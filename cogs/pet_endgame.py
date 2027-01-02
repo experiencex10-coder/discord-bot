@@ -30,7 +30,7 @@ from utils.pet_endgame import (
 )
 from utils.pet_jobs import get_job_info, job_level_progress
 from utils.pet_traits import NATURES, format_trait_line, get_nature
-from utils.pets import MAX_PARTY_SIZE, MYTHICAL_SPECIES, SPECIAL_SPECIES, SPECIES, Pet, PetStore
+from utils.pets import MAX_PARTY_SIZE, MECHA_SPECIES, MYTHICAL_SPECIES, SPECIAL_SPECIES, SPECIES, Pet, PetStore
 
 logger = logging.getLogger("discord_bot")
 
@@ -44,7 +44,7 @@ EGG_WARM_COOLDOWN_SEC = 600  # 10分ごと
 
 
 def _species_info(species: str) -> dict[str, str]:
-    return SPECIES.get(species) or SPECIAL_SPECIES.get(species) or MYTHICAL_SPECIES.get(species) or SPECIES["dog"]
+    return SPECIES.get(species) or SPECIAL_SPECIES.get(species) or MYTHICAL_SPECIES.get(species) or MECHA_SPECIES.get(species) or SPECIES["dog"]
 
 
 # ==============================================================================
@@ -439,6 +439,8 @@ def _all_species_ordered() -> list[tuple[str, dict[str, str], str]]:
         items.append((k, v, "special"))
     for k, v in MYTHICAL_SPECIES.items():
         items.append((k, v, "mythical"))
+    for k, v in MECHA_SPECIES.items():
+        items.append((k, v, "mecha"))
     return items
 
 
@@ -454,11 +456,13 @@ def _dex_embed(
     claims = cog.endgame.get_dex_claims(guild_id, user.id)
     found = sum(1 for k, _, _ in all_sp if k in dex)
     mythical_found = sum(1 for k in MYTHICAL_SPECIES if k in dex)
+    mecha_found = sum(1 for k in MECHA_SPECIES if k in dex)
     shiny_cnt = sum(1 for e in dex.values() if e.shiny_seen)
 
     base_lines: list[str] = []
     special_lines: list[str] = []
     mythical_lines: list[str] = []
+    mecha_lines: list[str] = []
     stage_names = {1: "幼年期", 2: "成長期", 3: "最終進化"}
     for k, info, cat in all_sp:
         entry = dex.get(k)
@@ -467,9 +471,16 @@ def _dex_embed(
             sh_lbl = " ✨色違い済" if entry.shiny_seen else ""
             line = f"✅ {info['emoji']} **{info['name']}**（{st_lbl}{sh_lbl}）"
         else:
-            lbl = {"base": "初期種族", "special": "スカウト限定", "mythical": "幻・ダンジョン/レイド限定"}[cat]
+            lbl = {
+                "base": "初期種族",
+                "special": "スカウト限定",
+                "mythical": "幻・ダンジョン/レイド限定",
+                "mecha": "SD機体・/gundam限定",
+            }[cat]
             line = f"❓ ？？？（{lbl}）"
-        if cat == "mythical":
+        if cat == "mecha":
+            mecha_lines.append(line)
+        elif cat == "mythical":
             mythical_lines.append(line)
         elif cat == "special":
             special_lines.append(line)
@@ -497,13 +508,14 @@ def _dex_embed(
     embed = discord.Embed(
         title=f"📖 {user.display_name} のりすモン図鑑（{found} / {len(all_sp)}種）",
         description=(
-            f"{hdr}コンプリート率: `{hp_bar(found, len(all_sp), 12)}` **{int(round(found / max(1, len(all_sp)) * 100))}%** ｜ 🌠幻: **{mythical_found}/5** ｜ ✨色違い: **{shiny_cnt}種**"
+            f"{hdr}コンプリート率: `{hp_bar(found, len(all_sp), 12)}` **{int(round(found / max(1, len(all_sp)) * 100))}%** ｜ 🌠幻: **{mythical_found}/5** ｜ 🤖機体: **{mecha_found}/8** ｜ ✨色違い: **{shiny_cnt}種**"
         ),
         color=0x3498DB if found < len(all_sp) else 0xFFD700,
     )
     embed.add_field(name="🐾 初期種族（4種）", value="\n".join(base_lines), inline=False)
     embed.add_field(name="🌟 スカウト限定種族（8種）", value="\n".join(special_lines), inline=False)
-    embed.add_field(name="🌠 幻のりすモン（5種・ダンジョン/レイド限定ドロップ）", value="\n".join(mythical_lines), inline=False)
+    embed.add_field(name="🌠 幻のりすモン（5種・ダンジョン/レイド限定）", value="\n".join(mythical_lines), inline=False)
+    embed.add_field(name="🤖 SDメカ機体（8機・`/gundam` 宇宙要塞/MAレイド限定）", value="\n".join(mecha_lines), inline=False)
     embed.add_field(name="🏆 図鑑マイルストーン報酬", value="\n".join(ms_lines)[:1024], inline=False)
     embed.set_footer(text="パーティにお迎え・進化・色違いを入手すると自動で図鑑に登録されます")
     return embed

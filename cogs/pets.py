@@ -67,6 +67,7 @@ from utils.pet_jobs import (
 from utils.pets import (
     ACTION_LABELS,
     FOOD_MAX,
+    MECHA_SPECIES,
     MYTHICAL_SPECIES,
     NAME_MAX,
     PET_ACCESSORIES,
@@ -171,7 +172,7 @@ def _food_line(pet: Pet) -> str:
 
 def pet_gif_filename(pet: Pet, *, accessory: str | None = None) -> str:
     """進化段階・レベル・気分・装飾品ごとに一意なファイル名を返し、Discordの古い画像キャッシュを防ぐ。"""
-    species = pet.species if (pet.species in SPECIES or pet.species in SPECIAL_SPECIES or pet.species in MYTHICAL_SPECIES) else "dog"
+    species = pet.species if (pet.species in SPECIES or pet.species in SPECIAL_SPECIES or pet.species in MYTHICAL_SPECIES or pet.species in MECHA_SPECIES) else "dog"
     stage = evolution_stage(pet.level)
     mood_code = abs(hash(mood_text(pet))) % 1000
     acc_tag = accessory or "none"
@@ -312,7 +313,7 @@ def pet_status_embed(
 
 
 def pet_file(pet: Pet, *, accessory: str | None = None) -> discord.File:
-    species = pet.species if (pet.species in SPECIES or pet.species in SPECIAL_SPECIES or pet.species in MYTHICAL_SPECIES) else "dog"
+    species = pet.species if (pet.species in SPECIES or pet.species in SPECIAL_SPECIES or pet.species in MYTHICAL_SPECIES or pet.species in MECHA_SPECIES) else "dog"
     gif_bytes = render_pet_gif(species, pet.level, mood=mood_text(pet), accessory=accessory, is_shiny=pet.is_shiny)
     return discord.File(io.BytesIO(gif_bytes), filename=pet_gif_filename(pet, accessory=accessory))
 
@@ -3557,8 +3558,9 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             from utils.pet_traits import format_trait_line, roll_nature
 
             sp_key = str(info.get("species", ""))
-            if sp_key not in MYTHICAL_SPECIES:
-                await interaction.response.send_message("⚠️ 召喚対象の幻ペットが見つかりませんでした。", ephemeral=True)
+            sp_info = MYTHICAL_SPECIES.get(sp_key) or MECHA_SPECIES.get(sp_key)
+            if sp_info is None:
+                await interaction.response.send_message("⚠️ 召喚対象の限定ペットが見つかりませんでした。", ephemeral=True)
                 return
             party = self.store.get_party(guild.id, member.id)
             if len(party) >= MAX_PARTY_SIZE:
@@ -3571,9 +3573,8 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             if not self.store.consume_item(guild.id, member.id, item_key, 1):
                 await interaction.response.send_message("⚠️ 召喚クリスタルを所持していません。", ephemeral=True)
                 return
-            sp_info = MYTHICAL_SPECIES[sp_key]
             nat = roll_nature()
-            is_shiny = _rnd.random() < 0.10  # 幻召喚は色違い率10%
+            is_shiny = _rnd.random() < 0.10  # 幻・SD機体召喚は色違い率10%
             iv = _rnd.randint(5, 10)         # 高個体値保証 (+5%〜+10%)
             summoned = self.store.adopt(
                 guild.id,
@@ -3589,11 +3590,13 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
                 self.store.add_item(guild.id, member.id, item_key, 1)
                 await interaction.response.send_message("⚠️ 召喚処理に失敗しました（クリスタルを返還しました）。", ephemeral=True)
                 return
-            shiny_banner = "🌈✨ **さらに超レア！色違い（シャイニー）の幻が降臨しました！！** ✨🌈\n" if summoned.is_shiny else ""
+            is_mecha = sp_key in MECHA_SPECIES
+            title_pfx = "🤖 SD機体ロールアウト！" if is_mecha else "🌠 幻のりすモン降臨！"
+            shiny_banner = "🌈✨ **さらに超レア！色違い（シャイニー）機体/幻が降臨しました！！** ✨🌈\n" if summoned.is_shiny else ""
             await interaction.response.edit_message(
                 content=None,
                 embed=discord.Embed(
-                    title=f"🌠 幻のりすモン降臨！ — {summoned.display_name_with_shiny}",
+                    title=f"{title_pfx} — {summoned.display_name_with_shiny}",
                     description=(
                         f"{shiny_banner}"
                         f"{sp_info['emoji']} **{summoned.display_name_with_shiny}**（{element_label(summoned.element)} / 枠{summoned.slot}/{MAX_PARTY_SIZE}）が仲間に加わりました！\n"
