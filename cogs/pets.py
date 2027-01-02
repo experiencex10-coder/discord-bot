@@ -2778,6 +2778,7 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
         session: DungeonExploreSession,
     ) -> None:
         assert interaction.guild is not None
+        await interaction.response.defer()
         guild = interaction.guild
         xp_gain, food_gain, drops = session.finalize_rewards()
         updated, old_lv, new_lv = self.store.apply_adventure_result(
@@ -2797,7 +2798,7 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
                 drop_labels.append(f"{info['emoji']} **{info['name']}** ×{qty}")
         mythical_banner = ""
         if session.state == "cleared":
-            crystal_key = roll_dungeon_pet_drop(session.difficulty_key, battle_time=session.battle_time)
+            crystal_key = roll_dungeon_pet_drop(session.dungeon_key, battle_time=session.battle_time)
             if crystal_key and crystal_key in ITEMS:
                 self.store.add_item(guild.id, session.user_id, crystal_key, 1)
                 ci = ITEMS[crystal_key]
@@ -2811,7 +2812,7 @@ class PetCog(commands.GroupCog, group_name="pet", group_description="ペット�
             + ("ドロップ: " + "、".join(drop_labels) if drop_labels else "ドロップ: なし")
             + mythical_banner
         )
-        await interaction.response.edit_message(
+        await interaction.edit_original_response(
             embed=_dungeon_explore_embed(session, reward_summary=reward_txt),
             view=None,
         )
