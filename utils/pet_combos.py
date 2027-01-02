@@ -80,45 +80,45 @@ UNISON_ARTS: dict[str, UnisonArt] = {
         desc="闇の渦へ属性の力を注ぐ暗黒連携技（防御貫通）",
         bonus_effect="pierce",
     ),
-    # ガンダム系合体技（全5種）
+    # リスダム専用合体技（全5種）
     "jet_stream_attack": UnisonArt(
         key="jet_stream_attack",
-        name="ジェットストリームアタック",
+        name="トリプル流星アタック",
         emoji="⚡",
         mult=2.90,
-        desc="三位一体の超高速連撃を叩き込む伝統の連携奥義（防御貫通）",
+        desc="超高速の三連流星連撃を叩き込むリスダム連携奥義（防御貫通）",
         bonus_effect="pierce",
     ),
     "twin_buster_fullburst": UnisonArt(
         key="twin_buster_fullburst",
-        name="ツインバスター・フルバースト",
+        name="ツインスター・フルバースト",
         emoji="💥",
         mult=3.15,
-        desc="2機の極太ビーム砲を同時最大出力で放つ殲滅合体技（会心大幅UP）",
+        desc="2機の極大星砲を同時最大出力で放つ殲滅合体技（会心大幅UP）",
         bonus_effect="crit",
     ),
     "satellite_photon_burst": UnisonArt(
         key="satellite_photon_burst",
-        name="サテライト・フォトンバースト",
+        name="ムーン＆トルピード殲滅砲",
         emoji="🌙",
         mult=3.25,
-        desc="月光砲とフォトン・トルピードを重ね撃つ破壊合体技（吸血＋火傷）",
+        desc="月光極大砲と星光魚雷を重ね撃つ破壊合体技（吸血＋火傷）",
         bonus_effect="lifesteal",
     ),
     "quiet_zero_resonance": UnisonArt(
         key="quiet_zero_resonance",
-        name="クワイエット・ゼロ共鳴（パーメット8）",
+        name="星核リンク共鳴（オーバーシンク）",
         emoji="💠",
         mult=3.10,
-        desc="GUND-ARMのデータストームを共有する奇跡の合体技（味方回復＋極大障壁）",
+        desc="リス・リンクの星核エネルギーを共有する奇跡の合体技（味方回復＋極大障壁）",
         bonus_effect="genesis",
     ),
     "moonlight_butterfly_wings": UnisonArt(
         key="moonlight_butterfly_wings",
-        name="月光蝶・創世の翼",
+        name="星塵の蝶翼・創世バースト",
         emoji="🦋",
         mult=3.50,
-        desc="ナノマシンの虹翼が星域を覆い尽くす最強の合体奥義（超絶威力＋回復＆障壁）",
+        desc="星塵の虹翼が宙域を覆い尽くす最強の合体奥義（超絶威力＋回復＆障壁）",
         bonus_effect="genesis",
     ),
 }
@@ -168,14 +168,14 @@ def resolve_unison_art(
 
 
 def roll_newtype_awakening(hp_ratio: float = 1.0, *, is_mecha: bool = False) -> tuple[bool, float, str]:
-    """ニュータイプ覚醒（⚡ピキーン！）判定。(発動したか, ダメージ倍率, 演出タグ)"""
+    """星感（スターセンス）覚醒（⚡ピキーン！）判定。(発動したか, ダメージ倍率, 演出タグ)"""
     import random
 
     chance = 0.24 if hp_ratio <= 0.35 else 0.11
     if is_mecha:
         chance += 0.07
     if random.random() < chance:
-        return True, 1.35, "⚡**ピキーン！ニュータイプ覚醒！**"
+        return True, 1.35, "⚡**ピキーン！星感（スターセンス）覚醒！**"
     return False, 1.0, ""
 
 

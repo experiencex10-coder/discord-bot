@@ -475,7 +475,7 @@ def _dex_embed(
                 "base": "初期種族",
                 "special": "スカウト限定",
                 "mythical": "幻・ダンジョン/レイド限定",
-                "mecha": "SD機体・/gundam限定",
+                "mecha": "リスダム・/risudam限定",
             }[cat]
             line = f"❓ ？？？（{lbl}）"
         if cat == "mecha":
@@ -515,7 +515,7 @@ def _dex_embed(
     embed.add_field(name="🐾 初期種族（4種）", value="\n".join(base_lines), inline=False)
     embed.add_field(name="🌟 スカウト限定種族（8種）", value="\n".join(special_lines), inline=False)
     embed.add_field(name="🌠 幻のりすモン（5種・ダンジョン/レイド限定）", value="\n".join(mythical_lines), inline=False)
-    embed.add_field(name="🤖 SDメカ機体（8機・`/gundam` 宇宙要塞/MAレイド限定）", value="\n".join(mecha_lines), inline=False)
+    embed.add_field(name="🤖 オリジナル機甲「リスダム」（8機・`/risudam` 限定）", value="\n".join(mecha_lines), inline=False)
     embed.add_field(name="🏆 図鑑マイルストーン報酬", value="\n".join(ms_lines)[:1024], inline=False)
     embed.set_footer(text="パーティにお迎え・進化・色違いを入手すると自動で図鑑に登録されます")
     return embed

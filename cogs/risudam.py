@@ -1,4 +1,4 @@
-"""ガンダム要素専用コマンド（/gundam dungeon / raid / hangar）：宇宙要塞・巨大MAレイド・MS格納庫＆武装開発。"""
+"""オリジナル機甲リス「リスダム」専用コマンド（/risudam dungeon / raid / hangar）。"""
 
 from __future__ import annotations
 
@@ -11,9 +11,9 @@ from discord import app_commands
 from discord.ext import commands
 
 from utils.pet_adventure import (
-    GUNDAM_DUNGEONS,
-    GUNDAM_RAIDS,
     ITEMS,
+    RISUDAM_DUNGEONS,
+    RISUDAM_RAIDS,
     RaidSession,
     is_battle_time,
 )
@@ -21,25 +21,25 @@ from utils.pet_elements import BOSS_ELEMENTS, DUNGEON_ELEMENTS, advantageous_ele
 from utils.pet_interactive import DungeonExploreSession
 from utils.pet_jobs import job_level_progress
 from utils.pet_party_ui import DungeonPetSelectView
-from utils.pets import MECHA_SPECIES, PetStore
+from utils.pets import PetStore
 
 if TYPE_CHECKING:
     from cogs.pets import PetCog
 
 logger = logging.getLogger("discord_bot")
 
-GUNDAM_DUNGEON_CHOICES = [
+RISUDAM_DUNGEON_CHOICES = [
     app_commands.Choice(name=f"{info['name']}（推奨 Lv.{info['rec_level']}〜）", value=key)
-    for key, info in GUNDAM_DUNGEONS.items()
+    for key, info in RISUDAM_DUNGEONS.items()
 ]
 
-GUNDAM_RAID_CHOICES = [
+RISUDAM_RAID_CHOICES = [
     app_commands.Choice(name=f"{info['name']}（HP {info['max_hp']:,}）", value=key)
-    for key, info in GUNDAM_RAIDS.items()
+    for key, info in RISUDAM_RAIDS.items()
 ]
 
-# MS格納庫でのメカ武装クラフトレシピ
-MECHA_RECIPES: dict[str, dict] = {
+# リスダム格納庫での機甲武装開発レシピ
+RISUDAM_RECIPES: dict[str, dict] = {
     "beam_saber": {"cost": {"gundarium_alloy": 2}},
     "all_range_funnel": {"cost": {"gundarium_alloy": 2, "psycho_shard": 2}},
     "i_field_gen": {"cost": {"gundarium_alloy": 3, "psycho_shard": 2}},
@@ -50,15 +50,15 @@ MECHA_RECIPES: dict[str, dict] = {
 }
 
 
-def _can_craft_mecha(inv: dict[str, int], item_key: str) -> bool:
-    rec = MECHA_RECIPES.get(item_key)
+def _can_craft_risudam(inv: dict[str, int], item_key: str) -> bool:
+    rec = RISUDAM_RECIPES.get(item_key)
     if not rec:
         return False
     return all(inv.get(mat, 0) >= qty for mat, qty in rec["cost"].items())
 
 
-def _format_mecha_cost(inv: dict[str, int], item_key: str) -> str:
-    rec = MECHA_RECIPES[item_key]
+def _format_risudam_cost(inv: dict[str, int], item_key: str) -> str:
+    rec = RISUDAM_RECIPES[item_key]
     parts = []
     for mat, qty in rec["cost"].items():
         mi = ITEMS.get(mat, {"emoji": "🔩", "name": mat})
@@ -67,7 +67,7 @@ def _format_mecha_cost(inv: dict[str, int], item_key: str) -> str:
     return " / ".join(parts)
 
 
-class MechaCraftView(discord.ui.View):
+class RisudamCraftView(discord.ui.View):
     def __init__(self, store: PetStore, guild_id: int, user_id: int, display_name: str) -> None:
         super().__init__(timeout=180)
         self.store = store
@@ -80,19 +80,19 @@ class MechaCraftView(discord.ui.View):
         self.clear_items()
         inv = self.store.get_inventory(self.guild_id, self.user_id)
         opts: list[discord.SelectOption] = []
-        for ikey in MECHA_RECIPES:
+        for ikey in RISUDAM_RECIPES:
             info = ITEMS[ikey]
-            ok = _can_craft_mecha(inv, ikey)
+            ok = _can_craft_risudam(inv, ikey)
             tag = "✅" if ok else "🔒"
             opts.append(
                 discord.SelectOption(
                     label=f"{tag} {info['name']}"[:100],
                     value=ikey,
                     emoji=str(info["emoji"]),
-                    description=_format_mecha_cost(inv, ikey)[:100],
+                    description=_format_risudam_cost(inv, ikey)[:100],
                 )
             )
-        sel = discord.ui.Select(placeholder="🛠️ 開発・製造するメカ装備を選択", options=opts, row=0)
+        sel = discord.ui.Select(placeholder="🛠️ 開発・製造するリスダム武装を選択", options=opts, row=0)
         sel.callback = self._on_craft
         self.add_item(sel)
 
@@ -105,13 +105,13 @@ class MechaCraftView(discord.ui.View):
     async def _on_craft(self, interaction: discord.Interaction) -> None:
         ikey = str(interaction.data["values"][0])  # type: ignore[index]
         inv = self.store.get_inventory(self.guild_id, self.user_id)
-        if not _can_craft_mecha(inv, ikey):
+        if not _can_craft_risudam(inv, ikey):
             await interaction.response.send_message(
-                f"⚠️ 素材が足りません！（必要: {_format_mecha_cost(inv, ikey)}）",
+                f"⚠️ 素材が足りません！（必要: {_format_risudam_cost(inv, ikey)}）",
                 ephemeral=True,
             )
             return
-        for mat, qty in MECHA_RECIPES[ikey]["cost"].items():
+        for mat, qty in RISUDAM_RECIPES[ikey]["cost"].items():
             self.store.consume_item(self.guild_id, self.user_id, mat, qty)
         self.store.add_item(self.guild_id, self.user_id, ikey, 1)
         info = ITEMS[ikey]
@@ -149,29 +149,29 @@ def _build_hangar_embed(
         for k in mat_keys
     ]
     rec_lines = [
-        f"{'✅' if _can_craft_mecha(inv, k) else '🔒'} {ITEMS[k]['emoji']} **{ITEMS[k]['name']}** — {_format_mecha_cost(inv, k)}"
-        for k in MECHA_RECIPES
+        f"{'✅' if _can_craft_risudam(inv, k) else '🔒'} {ITEMS[k]['emoji']} **{ITEMS[k]['name']}** — {_format_risudam_cost(inv, k)}"
+        for k in RISUDAM_RECIPES
     ]
     hdr = f"{notice}\n\n" if notice else ""
     embed = discord.Embed(
-        title=f"🤖 {display_name} のモビルスーツ格納庫（ハンガー）",
+        title=f"🐿️🤖 {display_name} のリスダム格納庫（ハンガー）",
         description=(
-            f"{hdr}`/gundam dungeon` や `/gundam raid` で集めたメカ素材から、強力なガンダム武装を開発できます！\n"
-            "また、`/pet skill` から **トランザム・リミッター解除・GUND-ARM・ツイン・バスターライフル・ツイン・サテライトキャノン・フォトン・トルピード・月光蝶** を習得できます！"
+            f"{hdr}`/risudam dungeon` や `/risudam raid` で集めた星鋼素材から、強力なリスダム専用武装を開発できます！\n"
+            "また、`/pet skill` から **ハイパーブースト・リミッター解除・リス・リンク・ツイン・スターバスター・ツイン・ムーンキャノン・アストラル・トルピード・星塵の蝶翼** を習得できます！"
         ),
         color=0x3498DB,
     )
     embed.add_field(
-        name=f"🚀 配備中のSD機体（{len(mechas)} / 8種）",
-        value="\n".join(mecha_lines) if mecha_lines else "まだSD機体が配備されていません。`/gundam dungeon` / `/gundam raid` で機体コアを入手しよう！",
+        name=f"🚀 配備中のリスダム機体（{len(mechas)} / 8種）",
+        value="\n".join(mecha_lines) if mecha_lines else "まだリスダム機体が配備されていません。`/risudam dungeon` / `/risudam raid` でリスダムコアを入手しよう！",
         inline=False,
     )
-    embed.add_field(name="🔩 所持メカ素材", value=" ／ ".join(mat_lines), inline=False)
-    embed.add_field(name="🛠️ 開発可能な専用メカ装備", value="\n".join(rec_lines)[:1024], inline=False)
+    embed.add_field(name="🔩 所持リスダム素材", value=" ／ ".join(mat_lines), inline=False)
+    embed.add_field(name="🛠️ 開発可能な専用武装", value="\n".join(rec_lines)[:1024], inline=False)
     return embed
 
 
-class GundamCog(commands.GroupCog, group_name="gundam", group_description="宇宙要塞ダンジョン・巨大MAレイド・MS格納庫（ガンダム要素）"):
+class RisudamCog(commands.GroupCog, group_name="risudam", group_description="オリジナル機甲リス「リスダム」の軌道要塞・巨大機甲レイド・格納庫"):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
         self.store = PetStore()
@@ -183,11 +183,11 @@ class GundamCog(commands.GroupCog, group_name="gundam", group_description="宇�
     def _pet_cog(self) -> PetCog | None:
         return self.bot.get_cog("PetCog")  # type: ignore[return-value]
 
-    @app_commands.command(name="dungeon", description="宇宙要塞ダンジョン（全6ステージ）へ出撃し、メカ素材・武装・SD機体コアを狙います")
-    @app_commands.describe(stage="出撃する宇宙要塞ステージ")
-    @app_commands.choices(stage=GUNDAM_DUNGEON_CHOICES)
+    @app_commands.command(name="dungeon", description="リスダム軌道要塞ダンジョン（全6ステージ）へ出撃し、素材・武装・リスダムコアを狙います")
+    @app_commands.describe(stage="出撃する軌道要塞ステージ")
+    @app_commands.choices(stage=RISUDAM_DUNGEON_CHOICES)
     @app_commands.guild_only()
-    async def gundam_dungeon(
+    async def risudam_dungeon(
         self,
         interaction: discord.Interaction,
         stage: app_commands.Choice[str],
@@ -225,7 +225,7 @@ class GundamCog(commands.GroupCog, group_name="gundam", group_description="宇�
             d_el = DUNGEON_ELEMENTS.get(stage.value, "fire")
             adv = advantageous_element_against(d_el)
             await interaction.response.send_message(
-                f"🛰️ **{GUNDAM_DUNGEONS[stage.value]['name']}**（敵属性: **{element_label(d_el)}** ／ 有利: **{element_label(adv)}**）\n"
+                f"🛰️ **{RISUDAM_DUNGEONS[stage.value]['name']}**（敵属性: **{element_label(d_el)}** ／ 有利: **{element_label(adv)}**）\n"
                 "出撃する機体／ペットを1匹選んでください：",
                 view=DungeonPetSelectView(pet_cog, guild.id, member.id, stage.value, bt, party),
             )
@@ -249,11 +249,11 @@ class GundamCog(commands.GroupCog, group_name="gundam", group_description="宇�
             view=DungeonExploreView(pet_cog, session),
         )
 
-    @app_commands.command(name="raid", description="巨大モビルアーマー（MA）＆エース機レイドボス（最大HP350万！）を召喚します")
-    @app_commands.describe(boss="出現させる巨大MA・エース機ボス")
-    @app_commands.choices(boss=GUNDAM_RAID_CHOICES)
+    @app_commands.command(name="raid", description="巨大機甲要塞＆エース機レイドボス（最大HP350万！）を召喚します")
+    @app_commands.describe(boss="出現させる巨大機甲ボス")
+    @app_commands.choices(boss=RISUDAM_RAID_CHOICES)
     @app_commands.guild_only()
-    async def gundam_raid(
+    async def risudam_raid(
         self,
         interaction: discord.Interaction,
         boss: app_commands.Choice[str],
@@ -282,22 +282,22 @@ class GundamCog(commands.GroupCog, group_name="gundam", group_description="宇�
         adv = advantageous_element_against(b_el)
         await interaction.response.send_message(
             content=(
-                f"🚨 **【宇宙世紀・緊急警報】巨大MA／エース機が接近中！**\n"
-                f"敵属性: **{element_label(b_el)}**（有利: **{element_label(adv)}**）— 連携チェイン＆合体技＆ニュータイプ覚醒で迎撃せよ！"
+                f"🚨 **【リスダム宙域・緊急警報】巨大機甲ボスが接近中！**\n"
+                f"敵属性: **{element_label(b_el)}**（有利: **{element_label(adv)}**）— 連携チェイン＆合体技＆星感覚醒で迎撃せよ！"
             ),
             embed=build_raid_embed(session, interaction.guild),
             view=view,
         )
         view.message = await interaction.original_response()
 
-    @app_commands.command(name="hangar", description="MS格納庫を開き、配備中のSD機体確認＆専用メカ装備の開発を行います")
+    @app_commands.command(name="hangar", description="リスダム格納庫を開き、配備中の機体確認＆専用武装の開発を行います")
     @app_commands.guild_only()
-    async def gundam_hangar(self, interaction: discord.Interaction) -> None:
+    async def risudam_hangar(self, interaction: discord.Interaction) -> None:
         assert interaction.guild is not None
         embed = _build_hangar_embed(self.store, interaction.guild.id, interaction.user.id, interaction.user.display_name)
-        view = MechaCraftView(self.store, interaction.guild.id, interaction.user.id, interaction.user.display_name)
+        view = RisudamCraftView(self.store, interaction.guild.id, interaction.user.id, interaction.user.display_name)
         await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
 
 
 async def setup(bot: commands.Bot) -> None:
-    await bot.add_cog(GundamCog(bot))
+    await bot.add_cog(RisudamCog(bot))

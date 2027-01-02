@@ -202,7 +202,7 @@ SPECIES_COMBAT: dict[str, dict] = {
         "support_skill": "永劫の癒やし・フォレストブレス",
         "skill_emoji": "🌿",
     },
-    # SDメカ機体（全8機・宇宙要塞＆巨大MAレイド限定）
+    # オリジナル機甲リス「リスダム」（全8機・/risudam 限定）
     "rx_stella": {
         "hp_mult": 1.26,
         "atk_mult": 1.28,
@@ -210,8 +210,8 @@ SPECIES_COMBAT: dict[str, dict] = {
         "spd_mult": 1.24,
         "crit_bonus": 0.14,
         "job_name": "勇者",
-        "skill_name": "ラストシューティング",
-        "support_skill": "コア・ファイター緊急修復",
+        "skill_name": "スターライト・フルキャノン",
+        "support_skill": "星核どんぐり緊急修復",
         "skill_emoji": "🤍",
     },
     "crimson_z": {
@@ -221,8 +221,8 @@ SPECIES_COMBAT: dict[str, dict] = {
         "spd_mult": 1.42,
         "crit_bonus": 0.17,
         "job_name": "戦士",
-        "skill_name": "紅い彗星キック・三倍速突撃",
-        "support_skill": "シャア専用バーニア加速",
+        "skill_name": "三倍速・メテオストライク",
+        "support_skill": "紅蓮バーニア超加速",
         "skill_emoji": "❤️",
     },
     "freedom_wing": {
@@ -232,8 +232,8 @@ SPECIES_COMBAT: dict[str, dict] = {
         "spd_mult": 1.32,
         "crit_bonus": 0.16,
         "job_name": "魔法使い",
-        "skill_name": "ハイマット・フルバースト",
-        "support_skill": "フェイズシフト装甲展開",
+        "skill_name": "スカイバースト・オールファイア",
+        "support_skill": "星光装甲フィールド展開",
         "skill_emoji": "🪽",
     },
     "psycho_unicorn": {
@@ -243,8 +243,8 @@ SPECIES_COMBAT: dict[str, dict] = {
         "spd_mult": 1.26,
         "crit_bonus": 0.16,
         "job_name": "勇者",
-        "skill_name": "NT-D覚醒・サイコフィールド",
-        "support_skill": "シールドファンネル防護",
+        "skill_name": "クリスタル・レゾナンス",
+        "support_skill": "星晶シールド展開",
         "skill_emoji": "💜",
     },
     "zero_wing": {
@@ -254,8 +254,8 @@ SPECIES_COMBAT: dict[str, dict] = {
         "spd_mult": 1.30,
         "crit_bonus": 0.18,
         "job_name": "魔法使い",
-        "skill_name": "ツイン・バスターライフル最大出力",
-        "support_skill": "ゼロシステム未来予測",
+        "skill_name": "ツイン・スターバスター最大出力",
+        "support_skill": "スターシステム未来予測",
         "skill_emoji": "🕊️",
     },
     "double_x": {
@@ -265,8 +265,8 @@ SPECIES_COMBAT: dict[str, dict] = {
         "spd_mult": 1.22,
         "crit_bonus": 0.15,
         "job_name": "戦士",
-        "skill_name": "ツイン・サテライトキャノン発射",
-        "support_skill": "マイクロウェーブ受信チャージ",
+        "skill_name": "ツイン・ムーンキャノン発射",
+        "support_skill": "月光エネルギー受信チャージ",
         "skill_emoji": "🌙",
     },
     "aerial_gund": {
@@ -276,8 +276,8 @@ SPECIES_COMBAT: dict[str, dict] = {
         "spd_mult": 1.28,
         "crit_bonus": 0.15,
         "job_name": "僧侶",
-        "skill_name": "GUND-ARM・ガンビット一斉射撃",
-        "support_skill": "エスカッシャン絶対防御",
+        "skill_name": "アコーン・ビット一斉射撃",
+        "support_skill": "星核ビット絶対防御",
         "skill_emoji": "💠",
     },
     "turn_butterfly": {
@@ -287,8 +287,8 @@ SPECIES_COMBAT: dict[str, dict] = {
         "spd_mult": 1.32,
         "crit_bonus": 0.17,
         "job_name": "勇者",
-        "skill_name": "月光蝶である！",
-        "support_skill": "ナノスキン自己修復",
+        "skill_name": "スターダスト・バタフライ！",
+        "support_skill": "星塵ナノ自己修復",
         "skill_emoji": "🦋",
     },
 }
@@ -344,28 +344,28 @@ ITEMS: dict[str, dict] = {
         "species": "sylphy",
         "desc": "使うと幻のりすモン「世界樹の精シルフィ（🌿草）」を仲間に迎える（高個体値保証！）",
     },
-    # SDメカ機体 召喚クリスタル（全8機）
-    "crystal_rx_stella": {"name": "機体コア【白き星機・RX-ステラ】", "emoji": "🤍", "kind": "pet_crystal", "species": "rx_stella", "desc": "使うとSD機体「白き星機・RX-ステラ（✨光）」を仲間に迎える！"},
-    "crystal_crimson_z": {"name": "機体コア【紅い彗星機・クリムゾンZ】", "emoji": "❤️", "kind": "pet_crystal", "species": "crimson_z", "desc": "使うとSD機体「紅い彗星機・クリムゾンZ（🔥火）」を仲間に迎える！"},
-    "crystal_freedom_wing": {"name": "機体コア【蒼翼機・フリーダムウイング】", "emoji": "🪽", "kind": "pet_crystal", "species": "freedom_wing", "desc": "使うとSD機体「蒼翼機・フリーダムウイング（💧水）」を仲間に迎える！"},
-    "crystal_psycho_unicorn": {"name": "機体コア【感応機・サイコユニコーン】", "emoji": "💜", "kind": "pet_crystal", "species": "psycho_unicorn", "desc": "使うとSD機体「感応機・サイコユニコーン（🌙闇）」を仲間に迎える！"},
-    "crystal_zero_wing": {"name": "機体コア【天使翼機・ゼロウイング】", "emoji": "🕊️", "kind": "pet_crystal", "species": "zero_wing", "desc": "使うとSD機体「天使翼機・ゼロウイング（✨光）」を仲間に迎える！"},
-    "crystal_double_x": {"name": "機体コア【月光砲機・ダブルX】", "emoji": "🌙", "kind": "pet_crystal", "species": "double_x", "desc": "使うとSD機体「月光砲機・ダブルX（💧水）」を仲間に迎える！"},
-    "crystal_aerial_gund": {"name": "機体コア【水星機・エアリアルG】", "emoji": "💠", "kind": "pet_crystal", "species": "aerial_gund", "desc": "使うとSD機体「水星機・エアリアルG（🌿草）」を仲間に迎える！"},
-    "crystal_turn_butterfly": {"name": "機体コア【白髭機・ターン∀】", "emoji": "🦋", "kind": "pet_crystal", "species": "turn_butterfly", "desc": "使うと究極SD機体「白髭機・ターン∀（✨光）」を仲間に迎える！"},
-    # ガンダム系メカ素材＆専用メカ装備
-    "gundarium_alloy": {"name": "ガンダリウム合金", "emoji": "🔩", "kind": "material", "desc": "宇宙要塞で回収される超高剛性レアメタル"},
-    "psycho_shard": {"name": "サイコフレーム片", "emoji": "🔮", "kind": "material", "desc": "ニュータイプの感応波を増幅する結晶片"},
-    "solar_core": {"name": "太陽炉コア", "emoji": "☀️", "kind": "material", "desc": "半永久的に粒子を生み出す高出力動力炉"},
-    "permet_crystal": {"name": "パーメット鉱石", "emoji": "💠", "kind": "material", "desc": "GUND-ARMのデータリンクに不可欠な水星鉱石"},
-    "nanomachine_dust": {"name": "月光蝶ナノマシン", "emoji": "🦋", "kind": "material", "desc": "文明を還す虹色のナノマシン粒子"},
-    "beam_saber": {"name": "ビームサーベル", "emoji": "⚔️", "kind": "equip", "hp": 80, "atk": 38, "defense": 16, "spd": 20, "crit": 0.08, "desc": "メカ装備：HP+80 / 攻撃+38 / 防御+16 / 素早さ+20 / 会心+8%"},
-    "all_range_funnel": {"name": "オールレンジ・ファンネル", "emoji": "🪽", "kind": "equip", "hp": 110, "atk": 44, "defense": 24, "spd": 26, "crit": 0.10, "desc": "メカ装備：HP+110 / 攻撃+44 / 防御+24 / 素早さ+26 / 会心+10%"},
-    "i_field_gen": {"name": "Iフィールド発生装置", "emoji": "🛡️", "kind": "equip", "hp": 190, "atk": 28, "defense": 48, "spd": 16, "crit": 0.06, "desc": "メカ重装甲：HP+190 / 攻撃+28 / 防御+48 / 素早さ+16 / 会心+6%"},
-    "twin_buster_rifle": {"name": "ツイン・バスターライフル", "emoji": "💥", "kind": "equip", "hp": 130, "atk": 58, "defense": 26, "spd": 24, "crit": 0.12, "desc": "極大ビーム砲：HP+130 / 攻撃+58 / 防御+26 / 素早さ+24 / 会心+12%"},
-    "twin_satellite_cannon": {"name": "ツイン・サテライトキャノン", "emoji": "🌙", "kind": "equip", "hp": 160, "atk": 62, "defense": 30, "spd": 20, "crit": 0.11, "desc": "月光極大砲：HP+160 / 攻撃+62 / 防御+30 / 素早さ+20 / 会心+11%"},
-    "photon_torpedo": {"name": "フォトン・トルピード", "emoji": "⚛️", "kind": "equip", "hp": 175, "atk": 60, "defense": 36, "spd": 28, "crit": 0.12, "desc": "反物質兵器：HP+175 / 攻撃+60 / 防御+36 / 素早さ+28 / 会心+12%"},
-    "moonlight_butterfly_unit": {"name": "月光蝶システム", "emoji": "🦋", "kind": "equip", "hp": 195, "atk": 56, "defense": 42, "spd": 34, "crit": 0.13, "desc": "究極メカ装備：HP+195 / 攻撃+56 / 防御+42 / 素早さ+34 / 会心+13%"},
+    # オリジナル機甲リス「リスダム」召喚コア（全8機）
+    "crystal_rx_stella": {"name": "リスダムコア【蒼星リスダム・ステラ】", "emoji": "🤍", "kind": "pet_crystal", "species": "rx_stella", "desc": "使うと「蒼星リスダム・ステラ（✨光）」を仲間に迎える！"},
+    "crystal_crimson_z": {"name": "リスダムコア【紅蓮の流星リス・クリムゾン】", "emoji": "❤️", "kind": "pet_crystal", "species": "crimson_z", "desc": "使うと「紅蓮の流星リス・クリムゾン（🔥火）」を仲間に迎える！"},
+    "crystal_freedom_wing": {"name": "リスダムコア【蒼翼リスダム・アストラル】", "emoji": "🪽", "kind": "pet_crystal", "species": "freedom_wing", "desc": "使うと「蒼翼リスダム・アストラル（💧水）」を仲間に迎える！"},
+    "crystal_psycho_unicorn": {"name": "リスダムコア【星晶リスダム・ルミナス角】", "emoji": "💜", "kind": "pet_crystal", "species": "psycho_unicorn", "desc": "使うと「星晶リスダム・ルミナス角（🌙闇）」を仲間に迎える！"},
+    "crystal_zero_wing": {"name": "リスダムコア【白翼リスダム・セラフ】", "emoji": "🕊️", "kind": "pet_crystal", "species": "zero_wing", "desc": "使うと「白翼リスダム・セラフ（✨光）」を仲間に迎える！"},
+    "crystal_double_x": {"name": "リスダムコア【月光リスダム・ルナキャノン】", "emoji": "🌙", "kind": "pet_crystal", "species": "double_x", "desc": "使うと「月光リスダム・ルナキャノン（💧水）」を仲間に迎える！"},
+    "crystal_aerial_gund": {"name": "リスダムコア【翠星リスダム・エアリス】", "emoji": "💠", "kind": "pet_crystal", "species": "aerial_gund", "desc": "使うと「翠星リスダム・エアリス（🌿草）」を仲間に迎える！"},
+    "crystal_turn_butterfly": {"name": "リスダムコア【虹翼リスダム・パピヨン】", "emoji": "🦋", "kind": "pet_crystal", "species": "turn_butterfly", "desc": "使うと究極機「虹翼リスダム・パピヨン（✨光）」を仲間に迎える！"},
+    # リスダム専用素材＆機甲武装
+    "gundarium_alloy": {"name": "星鋼アコーン合金", "emoji": "🔩", "kind": "material", "desc": "軌道要塞で回収される超高剛性レアメタル"},
+    "psycho_shard": {"name": "星晶コア片", "emoji": "🔮", "kind": "material", "desc": "星感（スターセンス）を増幅する神秘の結晶片"},
+    "solar_core": {"name": "太陽炉コア", "emoji": "☀️", "kind": "material", "desc": "半永久的に星光粒子を生み出す高出力動力炉"},
+    "permet_crystal": {"name": "星核リンク鉱石", "emoji": "💠", "kind": "material", "desc": "リス・リンクのデータ同調に不可欠な希少鉱石"},
+    "nanomachine_dust": {"name": "星塵ナノ粒子", "emoji": "🦋", "kind": "material", "desc": "虹翼を生み出す神秘の星塵ナノ粒子"},
+    "beam_saber": {"name": "プラズマサーベル", "emoji": "⚔️", "kind": "equip", "hp": 80, "atk": 38, "defense": 16, "spd": 20, "crit": 0.08, "desc": "リスダム武装：HP+80 / 攻撃+38 / 防御+16 / 素早さ+20 / 会心+8%"},
+    "all_range_funnel": {"name": "星翼ビットファンネル", "emoji": "🪽", "kind": "equip", "hp": 110, "atk": 44, "defense": 24, "spd": 26, "crit": 0.10, "desc": "リスダム武装：HP+110 / 攻撃+44 / 防御+24 / 素早さ+26 / 会心+10%"},
+    "i_field_gen": {"name": "星光シールド発生器", "emoji": "🛡️", "kind": "equip", "hp": 190, "atk": 28, "defense": 48, "spd": 16, "crit": 0.06, "desc": "リスダム重装甲：HP+190 / 攻撃+28 / 防御+48 / 素早さ+16 / 会心+6%"},
+    "twin_buster_rifle": {"name": "ツイン・スターバスター", "emoji": "💥", "kind": "equip", "hp": 130, "atk": 58, "defense": 26, "spd": 24, "crit": 0.12, "desc": "極大星砲：HP+130 / 攻撃+58 / 防御+26 / 素早さ+24 / 会心+12%"},
+    "twin_satellite_cannon": {"name": "ツイン・ムーンキャノン", "emoji": "🌙", "kind": "equip", "hp": 160, "atk": 62, "defense": 30, "spd": 20, "crit": 0.11, "desc": "月光極大砲：HP+160 / 攻撃+62 / 防御+30 / 素早さ+20 / 会心+11%"},
+    "photon_torpedo": {"name": "アストラル・トルピード", "emoji": "⚛️", "kind": "equip", "hp": 175, "atk": 60, "defense": 36, "spd": 28, "crit": 0.12, "desc": "星光魚雷：HP+175 / 攻撃+60 / 防御+36 / 素早さ+28 / 会心+12%"},
+    "moonlight_butterfly_unit": {"name": "星塵の蝶翼ユニット", "emoji": "🦋", "kind": "equip", "hp": 195, "atk": 56, "defense": 42, "spd": 34, "crit": 0.13, "desc": "究極リスダム武装：HP+195 / 攻撃+56 / 防御+42 / 素早さ+34 / 会心+13%"},
     # 素材
     "forest_crystal": {
         "name": "森の結晶",
@@ -1091,16 +1091,16 @@ DUNGEONS: dict[str, dict] = {
     },
 }
 
-# ガンダム宇宙要塞ダンジョン（全6ステージ：/gundam dungeon 専用）
+# リスダム宇宙要塞ダンジョン（全6ステージ：/risudam dungeon 専用）
 GUNDAM_DUNGEONS: dict[str, dict] = {
     "space_solomon": {
-        "name": "🛰️ 宇宙要塞ソロモン攻略戦",
+        "name": "🛰️ どんぐり軌道要塞・攻略戦",
         "rec_level": 35,
         "waves": [
-            ("量産型ザク部隊", "🟢", 420, 74, 40),
-            ("ドム三連星（ジェットストリーム）", "🟣", 520, 88, 46),
+            ("量産型ナッツドローン隊", "🟢", 420, 74, 40),
+            ("三連星ジェットリス部隊", "🟣", 520, 88, 46),
         ],
-        "boss": ("巨大MA・ビグ・アーク試作機", "🛰️", 1480, 142, 74),
+        "boss": ("巨大機甲要塞・アコーン試作型", "🛰️", 1480, 142, 74),
         "reward_food": 7,
         "reward_xp": 10,
         "material": "gundarium_alloy",
@@ -1108,13 +1108,13 @@ GUNDAM_DUNGEONS: dict[str, dict] = {
         "equip_chance": 0.30,
     },
     "space_abaoaqu": {
-        "name": "🔴 最終防衛線・ア・バオア・クー",
+        "name": "🔴 紅蓮の星間防衛線",
         "rec_level": 55,
         "waves": [
-            ("ゲルググ親衛隊", "🔴", 680, 112, 58),
-            ("サイコミュ試験機", "🔮", 790, 128, 66),
+            ("真紅の親衛リス隊", "🔴", 680, 112, 58),
+            ("星晶ビット試験機", "🔮", 790, 128, 66),
         ],
-        "boss": ("紅い彗星の決戦機・ジオングΩ", "🔴", 2300, 210, 104),
+        "boss": ("紅蓮の星間司令機・クリムゾンコア", "🔴", 2300, 210, 104),
         "reward_food": 8,
         "reward_xp": 14,
         "material": "psycho_shard",
@@ -1122,13 +1122,13 @@ GUNDAM_DUNGEONS: dict[str, dict] = {
         "equip_chance": 0.32,
     },
     "space_axis": {
-        "name": "☄️ アクシズ落下阻止戦",
+        "name": "☄️ 流星群・巨大隕石阻止戦",
         "rec_level": 72,
         "waves": [
-            ("ヤクト・ドーガ隊", "⚡", 920, 148, 76),
-            ("サイコフレーム実験機", "💜", 1060, 166, 84),
+            ("流星迎撃ドローン隊", "⚡", 920, 148, 76),
+            ("星晶共鳴実験機", "💜", 1060, 166, 84),
         ],
-        "boss": ("真紅の総帥機・サザビーΩ", "☄️", 3050, 268, 134),
+        "boss": ("紅炎の隕石機甲・メテオロードΩ", "☄️", 3050, 268, 134),
         "reward_food": 9,
         "reward_xp": 17,
         "material": "psycho_shard",
@@ -1136,13 +1136,13 @@ GUNDAM_DUNGEONS: dict[str, dict] = {
         "equip_chance": 0.32,
     },
     "space_angel_halo": {
-        "name": "🕊️ 天空要塞エンジェル・ハイロゥ",
+        "name": "🕊️ 天空要塞セラフィム",
         "rec_level": 82,
         "waves": [
-            ("モビルドール軍団", "🤖", 1120, 176, 88),
-            ("ゼロシステム迎撃機", "🕊️", 1260, 194, 96),
+            ("自律型スタードール軍団", "🤖", 1120, 176, 88),
+            ("白翼システム迎撃機", "🕊️", 1260, 194, 96),
         ],
-        "boss": ("白き熾天使・ウイングゼロΩ", "💥", 3550, 312, 150),
+        "boss": ("白翼の星天使・セラフコアΩ", "💥", 3550, 312, 150),
         "reward_food": 10,
         "reward_xp": 19,
         "material": "solar_core",
@@ -1150,13 +1150,13 @@ GUNDAM_DUNGEONS: dict[str, dict] = {
         "equip_chance": 0.34,
     },
     "space_messiah": {
-        "name": "🌙 機動要塞メサイア決戦",
+        "name": "🌙 月面エネルギー基地・決戦",
         "rec_level": 90,
         "waves": [
-            ("ドラグーン防衛隊", "🪽", 1280, 198, 98),
-            ("パーメット防衛ガンビット", "💠", 1420, 216, 108),
+            ("月光ビット防衛隊", "🪽", 1280, 198, 98),
+            ("星核リンク防衛ドローン", "💠", 1420, 216, 108),
         ],
-        "boss": ("月光殲滅要塞・ダブルXコア", "🌙", 4100, 348, 168),
+        "boss": ("月光殲滅要塞・ルナキャノンコア", "🌙", 4100, 348, 168),
         "reward_food": 11,
         "reward_xp": 22,
         "material": "permet_crystal",
@@ -1164,13 +1164,13 @@ GUNDAM_DUNGEONS: dict[str, dict] = {
         "equip_chance": 0.35,
     },
     "space_laplace": {
-        "name": "🦋 最終宙域・黒歴史の繭",
+        "name": "🦋 最終宙域・星塵の繭",
         "rec_level": 100,
         "waves": [
-            ("フォトン艦隊・自律兵器", "⚛️", 1480, 224, 112),
-            ("黒歴史の守護神・ターンX", "🦋", 1680, 246, 124),
+            ("星光魚雷・自律艦隊", "⚛️", 1480, 224, 112),
+            ("古代星域の守護機・パピヨンX", "🦋", 1680, 246, 124),
         ],
-        "boss": ("創世月光機・ターン∀アルテマ", "🦋", 4800, 385, 192),
+        "boss": ("創世虹翼機・パピヨンアルテマ", "🦋", 4800, 385, 192),
         "reward_food": 12,
         "reward_xp": 26,
         "material": "nanomachine_dust",
@@ -1178,6 +1178,8 @@ GUNDAM_DUNGEONS: dict[str, dict] = {
         "equip_chance": 0.38,
     },
 }
+
+RISUDAM_DUNGEONS = GUNDAM_DUNGEONS
 
 ALL_DUNGEONS: dict[str, dict] = {**DUNGEONS, **GUNDAM_DUNGEONS}
 
@@ -1499,11 +1501,11 @@ RAID_TIERS: dict[str, dict] = {
     },
 }
 
-# 巨大モビルアーマー（MA）＆エース機レイドボス（全6体：/gundam raid 専用）
+# 巨大機甲要塞＆エース機レイドボス（全6体：/risudam raid 専用）
 GUNDAM_RAIDS: dict[str, dict] = {
     "ma_big_arc": {
-        "name": "🛰️ 巨大MA・ビグ・アーク",
-        "subtitle": "【宇宙要塞MA・HP8万】Iフィールド搭載の重装甲要塞（🛡️ Iフィールド発生装置ドロップ！）",
+        "name": "🛰️ 巨大機甲要塞・アコーンフォートレス",
+        "subtitle": "【軌道要塞・HP8万】星光シールド搭載の重装甲要塞（🛡️ 星光シールド発生器ドロップ！）",
         "max_hp": 80000,
         "defense": 150,
         "duration_sec": 600,
@@ -1515,8 +1517,8 @@ GUNDAM_RAIDS: dict[str, dict] = {
         "color": 0x27AE60,
     },
     "ma_red_comet": {
-        "name": "🔴 紅い彗星・シャア専用カスタムΩ",
-        "subtitle": "【エース機決戦・HP15万】通常の3倍の機動戦！（🪽 オールレンジ・ファンネルドロップ！）",
+        "name": "🔴 紅の流星エース機・クリムゾンΩ",
+        "subtitle": "【エース機決戦・HP15万】通常の3倍の機動戦！（🪽 星翼ビットファンネルドロップ！）",
         "max_hp": 150000,
         "defense": 175,
         "duration_sec": 780,
@@ -1528,8 +1530,8 @@ GUNDAM_RAIDS: dict[str, dict] = {
         "color": 0xE74C3C,
     },
     "ma_psycho_destroyer": {
-        "name": "💜 巨大MA・サイコ・デストロイヤー",
-        "subtitle": "【感応波決戦・HP35万】サイコフレーム暴走！（💥 ツイン・バスターライフルドロップ！）",
+        "name": "💜 暴走星晶機・クリスタルデストロイ",
+        "subtitle": "【星晶暴走・HP35万】星感共鳴バトル！（💥 ツイン・スターバスタードロップ！）",
         "max_hp": 350000,
         "defense": 195,
         "duration_sec": 960,
@@ -1541,8 +1543,8 @@ GUNDAM_RAIDS: dict[str, dict] = {
         "color": 0x8E44AD,
     },
     "ma_neo_astral": {
-        "name": "🌙 衛星要塞・ネオ・アストラルコア",
-        "subtitle": "【月光砲決戦・HP80万】オーバードライブ発動！（🌙 ツイン・サテライトキャノンドロップ！）",
+        "name": "🌙 月光砲台・ルナアストラルコア",
+        "subtitle": "【月光砲決戦・HP80万】オーバードライブ発動！（🌙 ツイン・ムーンキャノンドロップ！）",
         "max_hp": 800000,
         "defense": 215,
         "duration_sec": 1200,
@@ -1554,8 +1556,8 @@ GUNDAM_RAIDS: dict[str, dict] = {
         "color": 0x2980B9,
     },
     "ma_devil_colony": {
-        "name": "⚛️ 究極コロニー・デビルアルテマ",
-        "subtitle": "【超絶MA・HP180万】反物質兵器戦！（⚛️ フォトン・トルピードドロップ！）",
+        "name": "⚛️ 超巨大機動コロニー・アルテマゼロ",
+        "subtitle": "【超絶機甲・HP180万】星光魚雷決戦！（⚛️ アストラル・トルピードドロップ！）",
         "max_hp": 1800000,
         "defense": 235,
         "duration_sec": 1500,
@@ -1567,8 +1569,8 @@ GUNDAM_RAIDS: dict[str, dict] = {
         "color": 0x34495E,
     },
     "ma_neo_zeon_omega": {
-        "name": "🦋 最終決戦兵器・ネオ・ジオンΩ",
-        "subtitle": "【宇宙世紀最終決戦・HP350万！】連携＆月光蝶合体技で撃破せよ！（🦋 月光蝶システム！）",
+        "name": "🦋 最終決戦機甲神・リスダムΩ",
+        "subtitle": "【星界最終決戦・HP350万！】連携＆星塵の蝶翼合体技で撃破せよ！（🦋 星塵の蝶翼ユニット！）",
         "max_hp": 3500000,
         "defense": 255,
         "duration_sec": 1800,
@@ -1580,6 +1582,8 @@ GUNDAM_RAIDS: dict[str, dict] = {
         "color": 0xFFD700,
     },
 }
+
+RISUDAM_RAIDS = GUNDAM_RAIDS
 
 ALL_RAIDS: dict[str, dict] = {**RAID_TIERS, **GUNDAM_RAIDS}
 
